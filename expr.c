@@ -98,6 +98,54 @@ void EX_Init(void)
 	ex_FunctionCallCount = 0;
 }
 
+static void CheckCallbackAssignment(type_t *target, type_t *source)
+{
+	int i;
+	qboolean field = target->type == ev_pointer;
+
+	if(field)
+	{
+		target = target->aux_type;
+	}
+	if(source->type == ev_field)
+	{
+		// [2026-12-13] Komi - A field alias can both read and replace a callback, so both signatures must agree.
+		target = target->aux_type;
+		source = source->aux_type;
+		if(target->type != ev_function && source->type != ev_function)
+		{
+			return;
+		}
+		if(target->type != source->type || target->num_parms != source->num_parms)
+		{
+			MS_ParseError("incompatible callback field alias");
+		}
+	}
+	if(target->aux_type != source->aux_type)
+	{
+		MS_ParseError("incompatible callback return type");
+	}
+	// [2026-12-13] Komi - A handler may ignore trailing arguments, but it must read the arguments it uses as declared.
+	for(i = 0; i < source->num_parms; i++)
+	{
+		if(i >= target->num_parms)
+		{
+			// [2026-12-13] Komi - Raven assigns pain and death handlers to zero-argument entity callbacks.
+			if(field && target->num_parms == 0)
+			{
+				MS_ParseWarning("callback field supplies no arguments but the handler expects %d",
+					source->num_parms);
+				return;
+			}
+			MS_ParseError("incompatible callback: handler requires more arguments");
+		}
+		if(target->parm_types[i] != source->parm_types[i])
+		{
+			MS_ParseError("incompatible callback parameter %d", i+1);
+		}
+	}
+}
+
 //==========================================================================
 //
 // EX_Expression
@@ -231,6 +279,10 @@ retry:
 			// Emit the statement
 			if(op->right_associative)
 			{
+				if(type_b == ev_function || type_b == ev_field)
+				{
+					CheckCallbackAssignment(e->type, e2->type);
+				}
 				e = CO_GenAssignment(op, e2, e);
 			}
 			else
