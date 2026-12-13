@@ -3,13 +3,13 @@
 # jsHexen2 HexenC Compiler
 
 ![License: GPL v2](https://img.shields.io/badge/License-GPL_v2-blue.svg)
-![HCC](https://img.shields.io/badge/hcc-1.0.2-orange.svg)
+![HCC](https://img.shields.io/badge/hcc-1.0.3-orange.svg)
 ![Base](https://img.shields.io/badge/base-Raven_HCC-8B0000.svg)
 
 > [!TIP]
 > **Works with any Hexen II engine.** It reads the same HexenC and writes the same standard
 > `progs.dat`, so it also works with Raven's original Hexen II. It's a drop-in replacement for
-> Raven's HCC with the same command line, and your code compiles as it is.
+> Raven's HCC with the same command line.
 >
 > - **Fits about four times more code:** a progs needs about 80% fewer globals than with Raven's
 >   HCC.
@@ -80,17 +80,15 @@ the C library; other compilers are untested.
 
 ### Room for much more code
 
-**A progs needs about 80% fewer globals.** jsHexen2's progs went from 99.97% of the 65,536 limit
-to 20%, leaving room for roughly four times as much new code. The file also comes out about 17%
-smaller.
+**A progs needs about 80% fewer globals.** With the default options, HCC 1.0.3 builds
+[jsHexen2 Progs at 9b682a6](https://github.com/KoMiKoZa/jsHexen2-progs/tree/9b682a6)
+using 12,723 of the 65,536 globals available. With `-noot`, that same source exceeds the limit.
 
 An intermediate result is a value an expression computes on the way, such as `a + b` in
 `c = (a + b) * d;`.
 
 Raven's HCC gives every intermediate result of every expression a global of its own, and never
-reuses it. A `progs.dat` can address at most 65,536 globals, so a large progs runs out long before
-it runs out of anything else: jsHexen2's progs needs 65,518 of them that way, and Raven's own
-Portal of Praevus progs 64,454.
+reuses it. These intermediate results can take up most of the available globals in a large mod.
 
 Intermediate results with separate lifetimes can share storage. Results needed across a call
 share space within the function's saved range. Other expressions can use a common pool across
@@ -298,7 +296,7 @@ your mod compiles with `-fte` but plays differently than with FTEQCC, please
   slot and would shift the arguments. Rename the conflicting parameter.
 - `-quiet` also hides the `temps:` line, which reports how intermediate results share globals.
 - Each progs names the compiler and the options that built it, in one string such as
-  `jsHexen2-hcc 1.0.2 -fte -ot`, which you can find with a text or hex viewer. After the version
+  `jsHexen2-hcc 1.0.3 -fte -ot`, which you can find with a text or hex viewer. After the version
   come `-fte` if it was given, `-ot` (the default) or `-noot`, then any of `-noretfix`,
   `-noifvecfix`, `-oi` and `-on` that were given. Nothing reads it, so every engine loads the file
   as before. It contains no date, so rebuilding the same source with the same options gives an
