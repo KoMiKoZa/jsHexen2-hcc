@@ -92,11 +92,11 @@ reuses it. A `progs.dat` can address at most 65,536 globals, so a large progs ru
 it runs out of anything else: jsHexen2's progs needs 65,518 of them that way, and Raven's own
 Portal of Praevus progs 64,454.
 
-This compiler lets intermediate results share globals whenever no other code can run between the
-moment they are computed and their last use. The same jsHexen2 progs compiles to 13,023 globals.
+Intermediate results with separate lifetimes can share storage. Results needed across a call
+share space within the function's saved range. Other expressions can use a common pool across
+functions.
 
-- The instructions are the same; only the globals that hold intermediate results change. A progs
-  built either way behaves exactly the same.
+- Both modes emit the same operations. The register numbers and saved ranges can differ.
 - Saves store globals, fields and functions by name, and none of those names change, so saves
   load in either build.
 - `-noot` gives every intermediate result a global of its own, as Raven's HCC did. Use it to
@@ -144,10 +144,7 @@ golem.hc(1026) : warning : kept the result of visible() in a temp: a later call 
 ```
 
 Code without such an expression compiles to the same instructions as with Raven's HCC. The fix is
-on by default, with or without `-noot`. The kept result is an ordinary intermediate result, so if a
-function calls itself between the two calls, as in `return fib(n - 1) + fib(n - 2);`, the inner
-call can still overwrite it, as it can any other intermediate result of that expression; keep such
-a result in a local variable.
+on by default, with or without `-noot`.
 
 If you need Raven's code, for example to match an older build of your mod, `-noretfix`
 compiles these expressions the way Raven's HCC did.
@@ -175,6 +172,13 @@ object.hc(352) : warning : this vector condition tests x, y and z: Raven's HCC t
 Code without a vector condition compiles to the same instructions as with Raven's HCC.
 `-noifvecfix` tests only x, as Raven's HCC did. To get the same result under any compiler, write
 the test as `if (self.velocity != '0 0 0')`.
+
+### Intermediate results survive recursion
+
+In `return fib(n - 1) + fib(n - 2);`, the second call can run the same expression again and
+overwrite the first result. HCC now puts that result in the range the engine saves and restores
+on each call. This also protects expressions such as `(n + 1) + f(n - 1)` when `f` calls back into
+the original function. It works with temporary sharing on or off.
 
 ### Parameters survive a nested call (a Raven HCC bug)
 

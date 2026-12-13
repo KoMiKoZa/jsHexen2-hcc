@@ -377,11 +377,8 @@ def_t *CO_GenCode(opcode_t *op, def_t *var_a, def_t *var_b)
 	statement->op = op - pr_opcodes;
 	statement->a = var_a ? var_a->ofs : 0;
 	statement->b = var_b ? var_b->ofs : 0;
-	if(hcc_OptimizeTemps)
-	{
-		NoteTempRef(statement-statements, TEMPREF_A, var_a);
-		NoteTempRef(statement-statements, TEMPREF_B, var_b);
-	}
+	NoteTempRef(statement-statements, TEMPREF_A, var_a);
+	NoteTempRef(statement-statements, TEMPREF_B, var_b);
 	NoteReturnUse(statement-statements, TEMPREF_A, var_a);
 	NoteReturnUse(statement-statements, TEMPREF_B, var_b);
 	if(statement->op >= OP_RAND0 && statement->op <= OP_RANDV2)
@@ -425,20 +422,10 @@ def_t *CO_GenCode(opcode_t *op, def_t *var_a, def_t *var_b)
 	memset(var_c, 0, sizeof(def_t));
 	var_c->type = op->type_c->type;
 
-	if(hcc_OptimizeTemps)
-	{ // [2026-11-12] Komi - the register is assigned once the temp's lifetime is known
-		var_c->ofs = NewTemp(var_c, statement-statements,
-			type_size[op->type_c->type->type]);
-		statement->c = var_c->ofs;
-		TempRefs[statement-statements] |= TEMPREF_C;
-		return var_c;
-	}
-
-	var_c->ofs = numpr_globals;
-	statement->c = numpr_globals;
-	numpr_globals += type_size[op->type_c->type->type];
-	CO_CheckRegisters();
-
+	var_c->ofs = NewTemp(var_c, statement-statements,
+		type_size[op->type_c->type->type]);
+	statement->c = var_c->ofs;
+	TempRefs[statement-statements] |= TEMPREF_C;
 	return var_c;
 }
 
@@ -462,12 +449,9 @@ void CO_GenCodeDirect(opcode_t *op, def_t *var_a, def_t *var_b,
 	statement->a = var_a ? var_a->ofs : 0;
 	statement->b = var_b ? var_b->ofs : 0;
 	statement->c = var_c ? var_c->ofs : 0;
-	if(hcc_OptimizeTemps)
-	{
-		NoteTempRef(statement-statements, TEMPREF_A, var_a);
-		NoteTempRef(statement-statements, TEMPREF_B, var_b);
-		NoteTempRef(statement-statements, TEMPREF_C, var_c);
-	}
+	NoteTempRef(statement-statements, TEMPREF_A, var_a);
+	NoteTempRef(statement-statements, TEMPREF_B, var_b);
+	NoteTempRef(statement-statements, TEMPREF_C, var_c);
 	NoteReturnUse(statement-statements, TEMPREF_A, var_a);
 	NoteReturnUse(statement-statements, TEMPREF_B, var_b);
 	NoteReturnUse(statement-statements, TEMPREF_C, var_c);
@@ -600,16 +584,7 @@ static void KeepReturn(def_t *d)
 	}
 	size = type_size[d->type->type];
 	d->retStatement = 0;
-	if(hcc_OptimizeTemps)
-	{
-		d->ofs = NewTemp(d, numstatements, size);
-	}
-	else
-	{
-		d->ofs = numpr_globals;
-		numpr_globals += size;
-		CO_CheckRegisters();
-	}
+	d->ofs = NewTemp(d, numstatements, size);
 	CO_GenCode(&pr_opcodes[op], &def_ret, d);
 }
 
@@ -679,26 +654,13 @@ void CO_CheckStatements(void)
 
 //==========================================================================
 //
-// Temporary register allocation (-ot)
+// Temporary register allocation
 //
-// [2026-11-12] Komi - HCC gives every expression result its own
-// global and never reuses it. With -ot the code is generated exactly as
-// before, and only the registers of the temps change:
+// [2026-12-13] Komi - A call can reenter this function, so values used
+// across it need slots in the range the VM saves and restores, even with -noot.
 //
-// - A temp that is not live across a CALL, and whose lifetime holds no
-//   jump, can share a cell of one program-wide pool. No QC code other than
-//   its own straight-line statements runs while it is live.
-// - Every other temp keeps a register of its own, allocated where HCC
-//   would have put it relative to the function's locals: temps from before
-//   the function's last local declaration are inside the range the engine
-//   saves on entry and restores on exit, later ones are not. Recursion
-//   behaves as before.
-// - Case values, and OP_MULSTOREP_V results (the engine writes only the
-//   first of their three cells), keep a register of their own too.
-//
-// Until a temp's register is known, statements hold its index in Temps,
-// flagged in TempRefs. Pool cells are flagged in PoolRefs and get their
-// final register once the pool's size is known, after the last function.
+// [2026-12-13] Komi - TempRefs marks provisional indices until the next
+// flush, while PoolRefs holds shared slots open until the last function.
 //
 //==========================================================================
 
@@ -709,7 +671,7 @@ typedef struct
 	int lastUse;
 	int size;
 	qboolean pinned;
-	int ofs; // own register, or -1 for a pool cell
+	int ofs; // saved offset, 0 pending private allocation, -1 in the shared pool
 	int cell;
 } tempinfo_t;
 
@@ -719,6 +681,13 @@ typedef struct
 	int last;
 } tempspan_t;
 
+typedef struct
+{
+	int *busy;
+	int size;
+	int capacity;
+} temppool_t;
+
 int hcc_OptimizeTemps;
 
 static tempinfo_t *Temps;
@@ -727,14 +696,15 @@ static int MaxTemps;
 static int SegmentStart;
 static int FunctionStart;
 static unsigned char PoolRefs[MAX_STATEMENTS];
-static int *PoolBusy; // last statement using each cell, current segment
-static int PoolSize;
-static int MaxPoolCells;
+static temppool_t SharedPool;
+static temppool_t SavedPool;
 static tempspan_t *Spans; // pooled lifetimes of the current function
 static int NumSpans;
 static int MaxSpans;
 static int TotalOwnTemps;
 static int TotalPooledTemps;
+static int TotalSavedCells;
+static int TotalSavedTemps;
 
 // [2026-11-12] Komi - operands of each opcode that hold a global (the
 // rest are jump offsets)
@@ -782,7 +752,7 @@ static int NewTemp(def_t *d, int statement, int size)
 {
 	tempinfo_t *t;
 
-	if(NumTemps == 32767)
+	if(NumTemps == MAX_REGS)
 	{
 		MS_Error("internal error: too many temps between declarations");
 	}
@@ -809,34 +779,61 @@ void CO_PinTemp(def_t *d)
 	}
 }
 
-static int FindPoolCells(int size, int first)
+static int FindPoolCells(temppool_t *pool, tempinfo_t *t, qboolean own)
 {
 	int i, j;
 
-	for(i = 0; ; i++)
+	for(i = own ? pool->size : 0; ; i++)
 	{
-		for(j = 0; j < size; j++)
+		for(j = 0; j < t->size; j++)
 		{
-			if(i+j < PoolSize && PoolBusy[i+j] >= first)
+			if(i+j < pool->size && pool->busy[i+j] >= t->defStatement)
 			{
 				break;
 			}
 		}
-		if(j == size)
+		if(j == t->size)
 		{
 			break;
 		}
 	}
-	while(i+size > PoolSize)
+	while(i+t->size > pool->size)
 	{
-		if(PoolSize == MaxPoolCells)
+		if(pool->size == pool->capacity)
 		{
-			MaxPoolCells = MaxPoolCells ? MaxPoolCells*2 : 256;
-			PoolBusy = realloc(PoolBusy, MaxPoolCells*sizeof(int));
+			pool->capacity = pool->capacity ? pool->capacity*2 : 256;
+			pool->busy = realloc(pool->busy, pool->capacity*sizeof(int));
 		}
-		PoolBusy[PoolSize++] = -1;
+		pool->size++;
+	}
+	for(j = 0; j < t->size; j++)
+	{
+		pool->busy[i+j] = own ? numstatements : t->lastUse;
 	}
 	return i;
+}
+
+// [2026-12-13] Komi - Keep trailing literals and forward declarations outside
+// the saved range so a large function doesn't push its constants on every call.
+static void InsertSavedTemps(int count)
+{
+	int i;
+	int tail = numpr_globals - locals_end;
+
+	numpr_globals += count;
+	CO_CheckRegisters();
+	memmove(pr_globals+locals_end+count, pr_globals+locals_end, tail*sizeof(*pr_globals));
+	memmove(pr_global_defs+locals_end+count, pr_global_defs+locals_end,
+		tail*sizeof(*pr_global_defs));
+	memset(pr_globals+locals_end, 0, count*sizeof(*pr_globals));
+	memset(pr_global_defs+locals_end, 0, count*sizeof(*pr_global_defs));
+	for(i = locals_end+count; i < numpr_globals; i++)
+	{
+		if(pr_global_defs[i])
+		{
+			pr_global_defs[i]->ofs = i;
+		}
+	}
 }
 
 static void PatchOperand(short *operand, int s, int bit)
@@ -845,6 +842,11 @@ static void PatchOperand(short *operand, int s, int bit)
 
 	if(!(TempRefs[s] & bit))
 	{
+		if(SavedPool.size && (unsigned short)*operand >= locals_end
+			&& (GlobalOperands(statements[s].op) & bit))
+		{
+			*operand += SavedPool.size;
+		}
 		return;
 	}
 	t = &Temps[(unsigned short)*operand];
@@ -871,47 +873,54 @@ static void PatchOperand(short *operand, int s, int bit)
 
 void CO_TempFlush(void)
 {
-	int i, k, s, op;
-	int last;
-	qboolean own;
+	int i, s, op;
+	qboolean own, save;
 	tempinfo_t *t;
 
-	if(!hcc_OptimizeTemps)
+	SavedPool.size = 0;
+	for(i = 0; i < SharedPool.size; i++)
 	{
-		return;
-	}
-	for(i = 0; i < PoolSize; i++)
-	{
-		PoolBusy[i] = -1;
+		SharedPool.busy[i] = -1;
 	}
 	for(i = 0; i < NumTemps; i++)
 	{
 		t = &Temps[i];
-		last = t->lastUse;
-		own = t->pinned
+		// [2026-12-13] Komi - Case values and partially written vectors need
+		// private slots, but a call can still overwrite those slots on reentry.
+		own = !hcc_OptimizeTemps || t->pinned
 			|| statements[t->defStatement].op == OP_MULSTOREP_V;
-		for(s = t->defStatement+1; !own && s < last; s++)
+		save = false;
+		for(s = t->defStatement+1; s < t->lastUse; s++)
 		{
 			op = statements[s].op;
-			if((op >= OP_CALL0 && op <= OP_CALL8)
-				|| GlobalOperands(op) != (TEMPREF_A|TEMPREF_B|TEMPREF_C))
+			if(op >= OP_CALL0 && op <= OP_CALL8)
+			{
+				save = true;
+			}
+			else if(GlobalOperands(op) != (TEMPREF_A|TEMPREF_B|TEMPREF_C))
 			{
 				own = true;
 			}
 		}
+		if(save)
+		{
+			t->ofs = locals_end + FindPoolCells(&SavedPool, t, own);
+			TotalSavedTemps++;
+		}
+		else if(own)
+		{
+			t->ofs = 0;
+			TotalOwnTemps++;
+		}
+		else
+		{
+			t->ofs = -1;
+			t->cell = FindPoolCells(&SharedPool, t, false);
+			TotalPooledTemps++;
+		}
 		if(own)
 		{
-			t->ofs = numpr_globals;
-			numpr_globals += t->size;
-			CO_CheckRegisters();
-			TotalOwnTemps++;
 			continue;
-		}
-		t->ofs = -1;
-		t->cell = FindPoolCells(t->size, t->defStatement);
-		for(k = 0; k < t->size; k++)
-		{
-			PoolBusy[t->cell+k] = last;
 		}
 		if(NumSpans == MaxSpans)
 		{
@@ -919,25 +928,25 @@ void CO_TempFlush(void)
 			Spans = realloc(Spans, MaxSpans*sizeof(tempspan_t));
 		}
 		Spans[NumSpans].first = t->defStatement;
-		Spans[NumSpans].last = last;
+		Spans[NumSpans].last = t->lastUse;
 		NumSpans++;
-		TotalPooledTemps++;
 	}
-	for(s = SegmentStart; s < numstatements; s++)
+	if(SavedPool.size)
 	{
-		if(TempRefs[s])
-		{
-			PatchOperand(&statements[s].a, s, TEMPREF_A);
-			PatchOperand(&statements[s].b, s, TEMPREF_B);
-			PatchOperand(&statements[s].c, s, TEMPREF_C);
-			TempRefs[s] = 0;
-		}
+		InsertSavedTemps(SavedPool.size);
+		TotalSavedCells += SavedPool.size;
 	}
 	for(i = 0; i < NumTemps; i++)
 	{
 		t = &Temps[i];
 		if(t->ofs >= 0)
-		{ // [2026-11-12] Komi - case values are still referenced by their def
+		{
+			if(t->ofs == 0)
+			{
+				t->ofs = numpr_globals;
+				numpr_globals += t->size;
+				CO_CheckRegisters();
+			}
 			t->def->ofs = t->ofs;
 			t->def->tempIndex = 0;
 		}
@@ -947,6 +956,17 @@ void CO_TempFlush(void)
 			t->def->tempIndex = -1;
 		}
 	}
+	for(s = SegmentStart; s < numstatements; s++)
+	{
+		if(TempRefs[s] || SavedPool.size)
+		{
+			PatchOperand(&statements[s].a, s, TEMPREF_A);
+			PatchOperand(&statements[s].b, s, TEMPREF_B);
+			PatchOperand(&statements[s].c, s, TEMPREF_C);
+			TempRefs[s] = 0;
+		}
+	}
+	locals_end += SavedPool.size;
 	NumTemps = 0;
 	SegmentStart = numstatements;
 }
@@ -966,10 +986,6 @@ static void TempEndFunction(void)
 	int i, s, target;
 	dstatement_t *st;
 
-	if(!hcc_OptimizeTemps)
-	{
-		return;
-	}
 	CO_TempFlush();
 	for(s = FunctionStart; s < numstatements; s++)
 	{
@@ -1027,7 +1043,7 @@ void CO_TempEndProgram(qboolean quiet)
 		return;
 	}
 	base = numpr_globals;
-	numpr_globals += PoolSize+2;
+	numpr_globals += SharedPool.size+2;
 	CO_CheckRegisters();
 	for(s = 0; s < numstatements; s++)
 	{
@@ -1046,8 +1062,8 @@ void CO_TempEndProgram(qboolean quiet)
 	}
 	if(!quiet)
 	{
-		printf("          temps: %d pooled in %d registers, %d own\n",
-			TotalPooledTemps, PoolSize, TotalOwnTemps);
+		printf("          temps: %d pooled in %d registers, %d saved in %d registers, %d own\n",
+			TotalPooledTemps, SharedPool.size, TotalSavedTemps, TotalSavedCells, TotalOwnTemps);
 	}
 }
 
@@ -1370,8 +1386,7 @@ static function_t *ParseImmediateStatements(type_t *type)
 	// [2026-11-13] Komi - The saved locals range ended at the last
 	// local declaration, so a function with none saved none of its
 	// parameters: re-entered through a nested call, it came back with the
-	// inner call's values in them. No temp exists yet, so temps stay on the
-	// side of the range they were on.
+	// inner call's values in them.
 	locals_end = numpr_globals;
 
 	f->code = numstatements;

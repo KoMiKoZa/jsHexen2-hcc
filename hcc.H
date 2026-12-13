@@ -84,8 +84,8 @@ typedef struct def_s
 	int initialized; // 1 when a declaration included "= immediate"
 	int referenceCount;
 	struct def_s *parentVector;
-	// [2026-11-12] Komi - -ot: >0 while ofs holds a provisional temp
-	// index (index+1), -1 once the temp's pooled lifetime is over.
+	// [2026-12-13] Komi - Both modes track temps by index plus one until
+	// allocation so a call can preserve a value even when sharing is off.
 	int tempIndex;
 	// [2026-11-12] Komi - a call's or random()'s result in OFS_RETURN:
 	// index+1 of the statement that wrote it. 0 for other defs, and once the

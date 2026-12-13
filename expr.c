@@ -964,12 +964,10 @@ static def_t *AddressOf(def_t *e)
 {
 	dstatement_t *s;
 
-	// Only the LOAD that made e: under -ot a temp's ofs is still its index in
-	// the temp table, which can equal the ofs of an unrelated global
+	// [2026-12-13] Komi - A provisional temp index can equal an unrelated global offset.
 	s = &statements[numstatements-1];
 	if((unsigned)(s->op-OP_LOAD_F) < 6 && e->name == NULL
-		&& (hcc_OptimizeTemps ? e->tempIndex > 0 && e->tempIndex-1 == s->c
-			: s->c == e->ofs))
+		&& e->tempIndex > 0 && e->tempIndex-1 == (unsigned short)s->c)
 	{
 		s->op = OP_ADDRESS;
 		def_pointer.type->aux_type = e->type;
