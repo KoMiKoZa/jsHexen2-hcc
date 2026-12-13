@@ -69,7 +69,7 @@ static void ParseDefault(void);
 static void ParseThinktime(void);
 static def_t *Condition(def_t *e, int *ifOpcode);
 static void AddCase(etype_t type, def_t *value1, def_t *value2,
-	qboolean isDefault);
+	qboolean isDefault, int line);
 static int GetCaseInfo(caseInfo_t **info);
 static void AddBreak(void);
 static void FixBreaks(void);
@@ -180,7 +180,7 @@ static qboolean ParseStatement(scontext_t owner)
 		StatementIndex--;
 		return false;
 	}
-	if(LX_CheckFetch("switch"))
+	if(LX_Check("switch"))
 	{
 		ParseSwitch();
 		StatementIndex--;
@@ -638,9 +638,12 @@ static void ParseSwitch(void)
 	int defaultStatement;
 	etype_t switchType;
 	const char *unsupported = NULL;
+	int line = lx_SourceLine;
 
+	LX_Fetch();
 	LX_Require("(");
 	e = EX_Expression(TOP_PRIORITY);
+	LX_Require(")");
 	switchType = e->type->type;
 	switch(switchType)
 	{
@@ -670,9 +673,9 @@ static void ParseSwitch(void)
 	// [2026-12-13] Komi - Other engines may support these opcodes, but jsHexen2 stops when it executes one.
 	if(unsupported)
 	{
-		MS_ParseWarning("jsHexen2 cannot run %s switches. Use a float switch or if statements", unsupported);
+		MS_ParseWarningAt(line, "jsHexen2 cannot run %s switches. Use a float switch or if statements",
+			unsupported);
 	}
-	LX_Require(")");
 	dispatch = &statements[numstatements];
 	CO_GenCode(&pr_opcodes[opcode], e, NULL);
 	ContextLevel++;
@@ -760,6 +763,7 @@ static void ParseCase(void)
 
 	do
 	{
+		int line = lx_SourceLine;
 		e = ParseCaseValue();
 		if(TK_CHECK(TK_RANGE))
 		{
@@ -773,7 +777,7 @@ static void ParseCase(void)
 		{
 			e2 = NULL;
 		}
-		AddCase(e->type->type, e, e2, false);
+		AddCase(e->type->type, e, e2, false, line);
 	} while(TK_CHECK(TK_COMMA));
 	LX_Require(":");
 }
@@ -808,7 +812,7 @@ static void CheckCaseOverlap(const caseInfo_t *label)
 	}
 	if(low > high)
 	{
-		MS_ParseWarning("empty case range. Put the lower value first");
+		MS_ParseWarningAt(label->line, "empty case range. Put the lower value first");
 		return;
 	}
 	while(prev > CaseInfo && prev[-1].level == label->level)
@@ -816,7 +820,7 @@ static void CheckCaseOverlap(const caseInfo_t *label)
 		prev--;
 		if(LiteralRange(prev, &first, &last) && first <= last && low <= last && first <= high)
 		{
-			MS_ParseWarning("%s (previous case on line %d). The first matching case wins",
+			MS_ParseWarningAt(label->line, "%s (previous case on line %d). The first matching case wins",
 				!prev->value2 && !label->value2 ? "duplicate case" : "overlapping case range",
 				prev->line);
 			return;
@@ -825,14 +829,14 @@ static void CheckCaseOverlap(const caseInfo_t *label)
 }
 
 static void AddCase(etype_t type, def_t *value1, def_t *value2,
-	qboolean isDefault)
+	qboolean isDefault, int line)
 {
 	if(CaseIndex == MAX_CASE)
 	{
 		MS_ParseError("case overflow");
 	}
 	CaseInfo[CaseIndex].level = ContextLevel;
-	CaseInfo[CaseIndex].line = lx_SourceLine;
+	CaseInfo[CaseIndex].line = line;
 	CaseInfo[CaseIndex].value1 = value1;
 	CaseInfo[CaseIndex].value2 = value2;
 	CaseInfo[CaseIndex].isDefault = isDefault;
@@ -927,7 +931,7 @@ static void FixBreaks(void)
 static void ParseDefault(void)
 {
 	LX_Require(":");
-	AddCase(ev_void, NULL, NULL, true);
+	AddCase(ev_void, NULL, NULL, true, lx_SourceLine);
 }
 
 //==========================================================================

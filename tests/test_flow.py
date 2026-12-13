@@ -40,6 +40,14 @@ class Flow(unittest.TestCase):
                     self.assertIn('jsHexen2 cannot run ' + kind + ' switches', lines[0])
             self.assertEqual(warnings(src, ('-nowarnings',)), [])
 
+    def test_multiline_warning_locations(self):
+        src = ('void() test={\nswitch\n(\n"x"\n){case "x":break;}\n'
+               'switch(3){\ncase 7\n:break;\ncase 5,\n7\n:break;\ncase 6 ..\n4:break;}};')
+        lines = warnings(src, ())
+        self.assertEqual([line.split(' : ')[0] for line in lines],
+                         ['case.hc(3)', 'case.hc(11)', 'case.hc(13)'])
+        self.assertIn('previous case on line 8', lines[1])
+
     def test_case_overlap(self):
         for labels, message in [
                 ('3:break;case 3', 'duplicate case'),
@@ -67,7 +75,6 @@ class Flow(unittest.TestCase):
         for flags in [(), ('-fte', '-oi'), ('-oi', '-noot')]:
             with self.subTest(flags=flags):
                 self.assertEqual(warnings(src, flags), [])
-
 
     def test_single_statement_loops(self):
         for flags in MODES:

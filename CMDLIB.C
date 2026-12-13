@@ -85,7 +85,7 @@ void MS_ParseError(char *error, ...)
 //
 //==========================================================================
 
-void MS_ParseWarning(char *error, ...)
+void MS_ParseWarningAt(int line, char *error, ...)
 {
 	va_list argptr;
 	char string[1024];
@@ -97,8 +97,7 @@ void MS_ParseWarning(char *error, ...)
 	va_start(argptr, error);
 	vsprintf(string, error, argptr);
 	va_end(argptr);
-	printf("%s(%d) : warning : %s\n", strings+s_file, lx_SourceLine,
-		string);
+	printf("%s(%d) : warning : %s\n", strings+s_file, line, string);
 }
 
 //==========================================================================

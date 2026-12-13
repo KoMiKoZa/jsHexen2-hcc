@@ -254,7 +254,8 @@ int MS_FileLength(FILE *f);
 double MS_GetTime(void);
 void MS_Error (char *error, ...);
 void MS_ParseError(char *error, ...);
-void MS_ParseWarning(char *error, ...);
+void MS_ParseWarningAt(int line, char *error, ...);
+#define MS_ParseWarning(...) MS_ParseWarningAt(lx_SourceLine, __VA_ARGS__)
 int MS_CheckParm(char *check);
 FILE *MS_SafeOpenWrite(char *filename);
 FILE *MS_SafeOpenRead(char *filename);
