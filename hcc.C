@@ -713,6 +713,33 @@ static void PD_Print(char *format, ...)
 	progdefsLength += n;
 }
 
+static def_t *PD_Member(def_t *d, etype_t type)
+{
+	char *name;
+
+	switch(type)
+	{
+	case ev_float:    name = "float"; break;
+	case ev_vector:   name = "vec3_t"; break;
+	case ev_string:   name = "string_t"; break;
+	case ev_function: name = "func_t"; break;
+	default:          name = "int"; break;
+	}
+	if(d->arrayCount && type != ev_field)
+	{
+		// [2026-12-13] Komi - Only a global array has a bounds word before its values in the VM.
+		if(d->type->type != ev_field)
+		{
+			PD_Print("\tint\t:32;\n");
+		}
+		PD_Print("\t%s\t%s[%d];\n", name, d->name, d->arrayCount);
+		return d;
+	}
+	PD_Print("\t%s\t%s;\n", name, d->name);
+	// [2026-12-13] Komi - Only individual vectors have three component definitions to skip.
+	return type == ev_vector ? d->next->next->next : d;
+}
+
 /*
 ============
 PR_WriteProgdefs
@@ -737,29 +764,8 @@ int	PR_WriteProgdefs (char *filename)
 	{
 		if (!strcmp (d->name, "end_sys_globals"))
 			break;
-			
-		switch (d->type->type)
-		{
-		case ev_float:
-			PD_Print ("\tfloat\t%s;\n",d->name);
-			break;
-		case ev_vector:
-			PD_Print ("\tvec3_t\t%s;\n",d->name);
-			d=d->next->next->next;	// skip the elements
-			break;
-		case ev_string:
-			PD_Print ("\tstring_t\t%s;\n",d->name);
-			break;
-		case ev_function:
-			PD_Print ("\tfunc_t\t%s;\n",d->name);
-			break;
-		case ev_entity:
-			PD_Print ("\tint\t%s;\n",d->name);
-			break;
-		default:
-			PD_Print ("\tint\t%s;\n",d->name);
-			break;
-		}
+
+		d = PD_Member(d, d->type->type);
 	}
 	PD_Print ("} globalvars_t;\n\n");
 
@@ -775,29 +781,8 @@ int	PR_WriteProgdefs (char *filename)
 			
 		if (d->type->type != ev_field)
 			continue;
-			
-		switch (d->type->aux_type->type)
-		{
-		case ev_float:
-			PD_Print ("\tfloat\t%s;\n",d->name);
-			break;
-		case ev_vector:
-			PD_Print ("\tvec3_t\t%s;\n",d->name);
-			d=d->next->next->next;	// skip the elements
-			break;
-		case ev_string:
-			PD_Print ("\tstring_t\t%s;\n",d->name);
-			break;
-		case ev_function:
-			PD_Print ("\tfunc_t\t%s;\n",d->name);
-			break;
-		case ev_entity:
-			PD_Print ("\tint\t%s;\n",d->name);
-			break;
-		default:
-			PD_Print ("\tint\t%s;\n",d->name);
-			break;
-		}
+
+		d = PD_Member(d, d->type->aux_type->type);
 	}
 	PD_Print ("} entvars_t;\n\n");
 

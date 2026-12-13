@@ -155,6 +155,10 @@ def_t *EX_Expression(int priority)
 			}
 			if(op->right_associative)
 			{
+				if(e && (e->arrayCount || e->arrayElement))
+				{
+					MS_ParseError("assignment not allowed to arrays");
+				}
 				if((unsigned)
 					(statements[numstatements-1].op-OP_LOAD_F) < 6)
 				{
@@ -164,14 +168,6 @@ def_t *EX_Expression(int priority)
 					def_pointer.type->aux_type = e->type;
 					e->type = def_pointer.type;
 				}
-/*				else if((unsigned)
-					(statements[numstatements-1].op-OP_FETCH_GBL_F) < 5)
-				{
-					// The preceding statement was an array lookup.  Assignment
-					// is currently not allowed to arrays.
-					MS_ParseError("assignment not allowed to arrays");
-				}
-*/
 				e2 = EX_Expression(priority);
 			}
 			else
@@ -356,21 +352,15 @@ static def_t *Term(void)
 
 	if(TK_CHECK(TK_LBRACKET))
 	{
+		if(!d->arrayCount)
+		{
+			MS_ParseError("%s is not an array", d->name);
+		}
 		e = EX_Expression(TOP_PRIORITY);
 		LX_Require("]");
-
-		if(TK_TEST(TK_ASSIGN))
+		if(!e || e->type->type != ev_float)
 		{
-			LX_Fetch();
-			e2 = EX_Expression(TOP_PRIORITY);
-			//MS_ParseError("assignment is not allowed to arrays");
-
-
-			if(d->type->type != e2->type->type)
-			{
-				MS_ParseError("type mismatch for =");
-			}
-			return NULL;
+			MS_ParseError("array index for %s must be a float", d->name);
 		}
 
 		switch(d->type->type)
@@ -395,6 +385,8 @@ static def_t *Term(void)
 			MS_ParseError("type mismatch for []");
 			break;
 		}
+		e2->arrayElement = true;
+		e2->type = d->type;
 		return e2;
 	}
 	return d;
@@ -1002,6 +994,10 @@ static def_t *Increment(def_t *e, int tokenclass, qboolean postfix)
 	if(e == NULL || e->type->type != ev_float)
 	{
 		MS_ParseError("++ and -- need a float");
+	}
+	if(e->arrayCount || e->arrayElement)
+	{
+		MS_ParseError("assignment not allowed to arrays");
 	}
 	add = tokenclass == TK_INC;
 	e = AddressOf(e);

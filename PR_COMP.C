@@ -1550,6 +1550,10 @@ def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 			{
 				MS_ParseError("duplicate field parameter %s", name);
 			}
+			if(allocate && def->arrayCount)
+			{
+				MS_ParseError("array redefinition: %s", name);
+			}
 			if(type && def->type != type)
 			{ // Type mismatch
 				MS_ParseError("type mismatch on redeclaration of %s", name);
@@ -1571,6 +1575,10 @@ def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 				if(def->scope && def->scope != scope)
 				{ // In a different function
 					continue;
+				}
+				if(allocate && def->arrayCount)
+				{
+					MS_ParseError("array redefinition: %s", name);
 				}
 				if(type && def->type != type)
 				{ // Type mismatch
@@ -1953,6 +1961,7 @@ static def_t *GetArrayDef(char *name, type_t *type, int *elementCount)
 	count = ParseArray(name, type);
 
 	def = NewVarDef(name, type);
+	def->arrayCount = count;
 
 	// Precede the array register storage with the element count
 	// for run-time boundary checking.
@@ -1988,6 +1997,7 @@ static def_t *GetFieldArrayDef(char *name, type_t *type,
 	count = ParseArray(name, type);
 
 	def = NewVarDef(name, type);
+	def->arrayCount = count;
 
 	def->ofs = numpr_globals;
 	pr_global_defs[numpr_globals] = def;
@@ -2011,7 +2021,7 @@ static def_t *NewVarDef(char *name, type_t *type)
 	def_t *def;
 	int index;
 	struct hash_element *cell;
-	char key[100];
+	char key[2*MAX_NAME];
 
 	// Allocate the array def
 	def = malloc(sizeof(def_t));
@@ -2054,6 +2064,7 @@ static int ParseArray(char *name, type_t *type)
 {
 	int count;
 	etype_t t;
+	def_t *existing;
 
 	t = type->type;
 	if(t == ev_field)
@@ -2065,7 +2076,8 @@ static int ParseArray(char *name, type_t *type)
 	{
 		MS_ParseError("bad array type");
 	}
-	if(PR_GetDef(type, name, pr_scope, false) != NULL)
+	existing = PR_GetDef(NULL, name, pr_scope, false);
+	if(existing && (!hcc_Fte || existing->scope == pr_scope))
 	{
 		MS_ParseError("array redefinition");
 	}

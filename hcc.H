@@ -92,6 +92,8 @@ typedef struct def_s
 	// result is kept in a temp.
 	int retStatement;
 	int nosave; // [2026-11-14] Komi - -fte: declared "nosave", never saved
+	int arrayCount;
+	int arrayElement; // [2026-12-13] Komi - A fetch copies the value, so writing to its result cannot update the array.
 } def_t;
 
 typedef union eval_s
