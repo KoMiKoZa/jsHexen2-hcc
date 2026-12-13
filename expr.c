@@ -235,7 +235,7 @@ retry:
 			// Emit the statement
 			if(op->right_associative)
 			{
-				e = CO_GenCode(op, e2, e);
+				e = CO_GenAssignment(op, e2, e);
 			}
 			else
 			{

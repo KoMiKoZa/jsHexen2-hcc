@@ -494,6 +494,28 @@ static char *ReturnName(def_t *d)
 	return buf;
 }
 
+static void TrackReturn(def_t *d)
+{
+	if(NumPending == MaxPending)
+	{
+		MaxPending = MaxPending ? MaxPending*2 : 16;
+		Pending = realloc(Pending, MaxPending*sizeof(def_t *));
+	}
+	Pending[NumPending++] = d;
+}
+
+def_t *CO_GenAssignment(opcode_t *op, def_t *source, def_t *target)
+{
+	def_t *value = CO_GenCode(op, source, target);
+
+	// [2026-12-13] Komi - A store reads the call result, but the enclosing expression can still need that same value.
+	if(value == source && source->retStatement)
+	{
+		TrackReturn(source);
+	}
+	return value;
+}
+
 def_t *CO_NewReturn(type_t *type, char *name)
 {
 	def_t *d;
@@ -511,12 +533,7 @@ def_t *CO_NewReturn(type_t *type, char *name)
 	d->retStatement = numstatements;
 	if(type->type != ev_void)
 	{
-		if(NumPending == MaxPending)
-		{
-			MaxPending = MaxPending ? MaxPending*2 : 16;
-			Pending = realloc(Pending, MaxPending*sizeof(def_t *));
-		}
-		Pending[NumPending++] = d;
+		TrackReturn(d);
 	}
 	return d;
 }
@@ -541,7 +558,7 @@ static void NoteReturnUse(int statement, int bit, def_t *d)
 			return;
 		}
 	}
-	// Used before (an assignment's value) and used again after another call
+	// [2026-12-13] Komi - Report any untracked read that would silently use a later result.
 	if(LastReturnWrite != d->retStatement-1)
 	{
 		MS_ParseWarning("the result of %s is used after a later call "

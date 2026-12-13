@@ -212,6 +212,7 @@ void LX_ErrorRecovery(void);
 void CO_Init(void);
 qboolean CO_CompileFile(char *fileText, char *fileName);
 def_t *CO_GenCode(opcode_t *op, def_t *var_a, def_t *var_b);
+def_t *CO_GenAssignment(opcode_t *op, def_t *source, def_t *target);
 void CO_GenCodeDirect(opcode_t *op, def_t *var_a, def_t *var_b,
 	def_t *var_c);
 def_t *CO_ParseImmediate(void);
