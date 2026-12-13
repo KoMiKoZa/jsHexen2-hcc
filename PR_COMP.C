@@ -1040,6 +1040,35 @@ void CO_TempEndProgram(qboolean quiet)
 
 	if(!hcc_OptimizeTemps)
 	{
+		// [2026-12-13] Komi - Private temps can end at the last global, so
+		// leave room for three-word VM copies only where they need it.
+		for(s = 0; s < numstatements; s++)
+		{
+			dstatement_t *st = &statements[s];
+			int src;
+
+			if(st->op == OP_RETURN)
+			{
+				src = (unsigned short)st->a;
+			}
+			else if(st->op >= OP_CALL1 && st->op <= OP_CALL8)
+			{
+				src = (unsigned short)st->b;
+				if(st->op >= OP_CALL2 && (unsigned short)st->c > src)
+				{
+					src = (unsigned short)st->c;
+				}
+			}
+			else
+			{
+				continue;
+			}
+			if(src+3 > numpr_globals)
+			{
+				numpr_globals = src+3;
+			}
+		}
+		CO_CheckRegisters();
 		return;
 	}
 	base = numpr_globals;

@@ -106,6 +106,27 @@ float(float n) recurse = {
                 self.assertEqual(size, 3 if '-noot' in flags else 2)
                 self.assertEqual(set(slots), set(range(base + 1, base + size)))
 
+    def test_three_word_reads(self):
+        # The VM copies all three words even for a scalar argument or return.
+        src = """
+float x;
+void(float n) foo = { x = n; };
+void() test = { foo(x + 1); x = 2; x = 3; };
+"""
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                funcs, values = compile_program(src, flags)
+                call, = [st for st in funcs['test'][2] if st[0] == CALL1]
+                self.assertLessEqual(call[2] + 3, len(values))
+            with self.subTest(flags=flags, second=True):
+                pair = "float x; void(float a, float b) foo = { x = b; }; void() test = { foo(x, x + 1); };"
+                funcs, values = compile_program(pair, flags)
+                call, = [st for st in funcs['test'][2] if st[0] == CALL1 + 1]
+                self.assertLessEqual(call[3] + 3, len(values))
+            with self.subTest(flags=flags, result=True):
+                funcs, values = compile_program("float x; float() test = { return x + 1; };", flags)
+                self.assertLessEqual(funcs['test'][2][-1][1] + 3, len(values))
+
     def test_stack_cost(self):
         # A long straight-line body shouldn't push its constants or scratch work.
         src = "float(float n) big = {\n"
