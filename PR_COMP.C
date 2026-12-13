@@ -539,6 +539,7 @@ def_t *CO_GenAssignment(opcode_t *op, def_t *source, def_t *target)
 		// at the store, even if a later call or argument changes the variable.
 		def_t *copy = calloc(1, sizeof(*copy));
 		copy->type = value->type;
+		copy->assignmentSource = value;
 		copy->ofs = NewTemp(copy, numstatements, type_size[copy->type->type]);
 		CO_GenCode(&pr_opcodes[storeOps[copy->type->type]], value, copy);
 		return copy;

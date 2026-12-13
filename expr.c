@@ -110,16 +110,20 @@ static void CheckCallbackAssignment(type_t *target, type_t *source)
 	if(source->type == ev_field)
 	{
 		// [2026-12-13] Komi - A field alias can both read and replace a callback, so both signatures must agree.
-		target = target->aux_type;
-		source = source->aux_type;
-		if(target->type != ev_function && source->type != ev_function)
+		type_t *left = target, *right = source;
+		while(left->type == ev_field)
 		{
-			return;
+			left = left->aux_type;
 		}
-		if(target->type != source->type || target->num_parms != source->num_parms)
+		while(right->type == ev_field)
+		{
+			right = right->aux_type;
+		}
+		if((left->type == ev_function || right->type == ev_function) && target != source)
 		{
 			MS_ParseError("incompatible callback field alias");
 		}
+		return;
 	}
 	if(target->aux_type != source->aux_type)
 	{
@@ -477,6 +481,7 @@ def_t *EX_Not(def_t *e)
 static def_t *ParseFunctionCall(def_t *func)
 {
 	def_t *e;
+	def_t *decl = func->assignmentSource ? func->assignmentSource : func;
 	def_t *args[2];
 	def_t *late[MAX_PARMS];
 	opcode_t *stores[MAX_PARMS];
@@ -514,15 +519,15 @@ static def_t *ParseFunctionCall(def_t *func)
 			if(t->num_parms != -1 && argCount >= t->num_parms)
 			{
 				// [2026-11-14] Komi - -fte: a builtin takes extra arguments, as in FTEQCC
-				if(!hcc_Fte || !func->initialized
-					|| functions[G_FUNCTION(func->ofs)].first_statement >= 0)
+				if(!hcc_Fte || !decl->initialized
+					|| functions[G_FUNCTION(decl->ofs)].first_statement >= 0)
 				{
 					MS_ParseError("too many parameters");
 				}
 				if(argCount == t->num_parms)
 				{
 					MS_ParseWarning("%s() is declared with %d parameters",
-						func->name, t->num_parms);
+						decl->name, t->num_parms);
 				}
 			}
 			callsBefore = ex_FunctionCallCount;
@@ -532,19 +537,21 @@ static def_t *ParseFunctionCall(def_t *func)
 				lastCallArg = argCount;
 			}
 
-			if(argCount == 0 && func->name)
+			if(argCount == 0 && decl->name)
 			{ // Check for sound / model / file caching
-				if(!strncmp(func->name, "precache_sound", 14))
+				def_t *resource = e->assignmentSource ? e->assignmentSource : e;
+
+				if(!strncmp(decl->name, "precache_sound", 14))
 				{
-					PrecacheSound(e, func->name[14]);
+					PrecacheSound(resource, decl->name[14]);
 				}
-				else if(!strncmp(func->name, "precache_model", 14))
+				else if(!strncmp(decl->name, "precache_model", 14))
 				{
-					PrecacheModel(e, func->name[14]);
+					PrecacheModel(resource, decl->name[14]);
 				}
-				else if(!strncmp(func->name, "precache_file", 13))
+				else if(!strncmp(decl->name, "precache_file", 13))
 				{
-					PrecacheFile(e, func->name[13]);
+					PrecacheFile(resource, decl->name[13]);
 				}
 			}
 
@@ -596,7 +603,7 @@ static def_t *ParseFunctionCall(def_t *func)
 			MS_ParseError("too few parameters");
 		}
 		MS_ParseWarning("too few parameters to %s(): the rest are undefined",
-			func->name);
+			decl->name);
 	}
 
 	CO_KeepReturns(func, args[0], args[1]);
@@ -605,7 +612,7 @@ static def_t *ParseFunctionCall(def_t *func)
 
 	ex_FunctionCallCount++;
 
-	return CO_NewReturn(t->aux_type, func->name);
+	return CO_NewReturn(t->aux_type, decl->name);
 }
 
 //==========================================================================

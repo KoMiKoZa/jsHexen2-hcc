@@ -1060,7 +1060,8 @@ type_t *PR_FindType(type_t *type)
 				break;
 			}
 		}
-		if(i == type->num_parms)
+		// [2026-12-13] Komi - Matching variadic signatures have no fixed parameters to compare.
+		if(type->num_parms == -1 || i == type->num_parms)
 		{
 			return check;
 		}

@@ -94,6 +94,7 @@ typedef struct def_s
 	int nosave; // [2026-11-14] Komi - -fte: declared "nosave", never saved
 	int assigned;
 	struct def_s *sharedSource; // named global provisionally shared with this literal by -oi
+	struct def_s *assignmentSource; // [2026-12-13] Komi - Call checks and precache lists need the declaration behind a saved value.
 	int arrayCount;
 	int arrayElement; // [2026-12-13] Komi - A fetch copies the value, so writing to its result cannot update the array.
 } def_t;
