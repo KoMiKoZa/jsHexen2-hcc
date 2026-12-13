@@ -1,7 +1,10 @@
 """Check loop targets and the placement of switch dispatch tables."""
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
-from test_fields import compile_case
+from test_fields import HCC, compile_case
 from test_recursion import MODES, compile_program
 
 GOTO, SWITCH_F, CASE, CASERANGE = 61, 98, 103, 104
@@ -12,7 +15,60 @@ def code(body, flags):
     return compile_program(source, flags)[0]['test'][2]
 
 
+def warnings(source, flags):
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        (root / 'progs.src').write_text('progs.dat\ncase.hc\n')
+        (root / 'case.hc').write_text('void end_sys_globals; void end_sys_fields;\n' + source)
+        p = subprocess.run([HCC, *flags], cwd=root, capture_output=True, text=True)
+        if p.returncode:
+            raise AssertionError(p.stdout + p.stderr)
+        return [line for line in p.stdout.splitlines() if ' : warning : ' in line]
+
+
 class Flow(unittest.TestCase):
+    def test_unsupported_switch(self):
+        for kind, value in [('string', '"a"'), ('vector', "'1 2 3'"),
+                            ('entity', 'e'), ('function', 'f')]:
+            src = ('entity e; void() f={}; void() test={\nswitch(' + value +
+                   ')\n{case ' + value + ':break;}};')
+            for flags in MODES:
+                with self.subTest(kind=kind, flags=flags):
+                    lines = warnings(src, flags)
+                    self.assertEqual(len(lines), 1, lines)
+                    self.assertIn('case.hc(3)', lines[0])
+                    self.assertIn('jsHexen2 cannot run ' + kind + ' switches', lines[0])
+            self.assertEqual(warnings(src, ('-nowarnings',)), [])
+
+    def test_case_overlap(self):
+        for labels, message in [
+                ('3:break;case 3', 'duplicate case'),
+                ('-0, 0', 'duplicate case'),
+                ('-2 .. 3, 3', 'overlapping case'),
+                ('2, 1 .. 4', 'overlapping case'),
+                ('3 .. 6, 1 .. 3', 'overlapping case'),
+                ('1 .. 5, 2 .. 3', 'overlapping case'),
+                ('3 .. 4, 1 .. 6', 'overlapping case'),
+                ('1, 2, 1 .. 2', 'overlapping case'),
+                ('2 .. 1', 'empty case range')]:
+            src = 'float k=3;void() test={switch(k){\ncase ' + labels + ':break;}};'
+            for flags in [(), ('-fte', '-oi'), ('-oi', '-noot')]:
+                with self.subTest(labels=labels, flags=flags):
+                    lines = warnings(src, flags)
+                    self.assertEqual(len(lines), 1, lines)
+                    self.assertIn('case.hc(3)', lines[0])
+                    self.assertIn(message, lines[0])
+            self.assertEqual(warnings(src, ('-nowarnings',)), [])
+
+    def test_independent_case_labels(self):
+        src = ('float k=3;void() test={switch(k){case 3: switch(3){case 3:break;}'
+               'case 4 .. 6, 7 .. 8, k, k .. 9:break;default:break;}'
+               'switch(k){case 3:break;} k=7;};')
+        for flags in [(), ('-fte', '-oi'), ('-oi', '-noot')]:
+            with self.subTest(flags=flags):
+                self.assertEqual(warnings(src, flags), [])
+
+
     def test_single_statement_loops(self):
         for flags in MODES:
             forms = ['loop %s', 'while(1) %s', 'until(0) %s', 'do %s while(0);',

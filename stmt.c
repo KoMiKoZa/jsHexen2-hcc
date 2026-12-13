@@ -38,6 +38,7 @@ typedef struct
 typedef struct
 {
 	int level;
+	int line;
 	def_t *value1;
 	def_t *value2;
 	qboolean isDefault;
@@ -636,10 +637,10 @@ static void ParseSwitch(void)
 	dstatement_t *dispatch, *exitJump = NULL;
 	int defaultStatement;
 	etype_t switchType;
+	const char *unsupported = NULL;
 
 	LX_Require("(");
 	e = EX_Expression(TOP_PRIORITY);
-	LX_Require(")");
 	switchType = e->type->type;
 	switch(switchType)
 	{
@@ -648,20 +649,30 @@ static void ParseSwitch(void)
 		break;
 	case ev_string:
 		opcode = OP_SWITCH_S;
+		unsupported = "string";
 		break;
 	case ev_vector:
 		opcode = OP_SWITCH_V;
+		unsupported = "vector";
 		break;
 	case ev_entity:
 		opcode = OP_SWITCH_E;
+		unsupported = "entity";
 		break;
 	case ev_function:
 		opcode = OP_SWITCH_FNC;
+		unsupported = "function";
 		break;
 	default:
 		MS_ParseError("bad type for switch");
 		break;
 	}
+	// [2026-12-13] Komi - Other engines may support these opcodes, but jsHexen2 stops when it executes one.
+	if(unsupported)
+	{
+		MS_ParseWarning("jsHexen2 cannot run %s switches. Use a float switch or if statements", unsupported);
+	}
+	LX_Require(")");
 	dispatch = &statements[numstatements];
 	CO_GenCode(&pr_opcodes[opcode], e, NULL);
 	ContextLevel++;
@@ -773,6 +784,46 @@ static void ParseCase(void)
 //
 //==========================================================================
 
+// [2026-12-13] Komi - Named values can change before dispatch, so only compare literal endpoints.
+static qboolean LiteralRange(const caseInfo_t *label, float *low, float *high)
+{
+	if(label->type != ev_float || !CO_IsImmediate(label->value1)
+		|| (label->value2 && !CO_IsImmediate(label->value2)))
+	{
+		return false;
+	}
+	*low = G_FLOAT(label->value1->ofs);
+	*high = label->value2 ? G_FLOAT(label->value2->ofs) : *low;
+	return true;
+}
+
+static void CheckCaseOverlap(const caseInfo_t *label)
+{
+	const caseInfo_t *prev = label;
+	float low, high, first, last;
+
+	if(!LiteralRange(label, &low, &high))
+	{
+		return;
+	}
+	if(low > high)
+	{
+		MS_ParseWarning("empty case range. Put the lower value first");
+		return;
+	}
+	while(prev > CaseInfo && prev[-1].level == label->level)
+	{
+		prev--;
+		if(LiteralRange(prev, &first, &last) && first <= last && low <= last && first <= high)
+		{
+			MS_ParseWarning("%s (previous case on line %d). The first matching case wins",
+				!prev->value2 && !label->value2 ? "duplicate case" : "overlapping case range",
+				prev->line);
+			return;
+		}
+	}
+}
+
 static void AddCase(etype_t type, def_t *value1, def_t *value2,
 	qboolean isDefault)
 {
@@ -781,11 +832,13 @@ static void AddCase(etype_t type, def_t *value1, def_t *value2,
 		MS_ParseError("case overflow");
 	}
 	CaseInfo[CaseIndex].level = ContextLevel;
+	CaseInfo[CaseIndex].line = lx_SourceLine;
 	CaseInfo[CaseIndex].value1 = value1;
 	CaseInfo[CaseIndex].value2 = value2;
 	CaseInfo[CaseIndex].isDefault = isDefault;
 	CaseInfo[CaseIndex].statement = numstatements;
 	CaseInfo[CaseIndex].type = type;
+	CheckCaseOverlap(&CaseInfo[CaseIndex]);
 	CaseIndex++;
 }
 

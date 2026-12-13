@@ -216,6 +216,14 @@ labels and range endpoints. HCC rejects calculations that would run inside the s
 where dispatch would skip them. For example, write `case 3` instead of `case 1+2`.
 A switch can have only one `default` label.
 
+HCC warns when a numeric literal repeats, literal ranges overlap, or a range starts above
+its upper bound. The first matching case wins. HCC skips overlap checks for named values
+because they can change at runtime.
+
+jsHexen2 runs only numeric switches. HCC warns about string, vector, entity and function
+switches and still emits the original instructions for other engines. For jsHexen2,
+use a float switch or a series of `if` statements.
+
 ### Function declarations and callbacks
 
 Declare functions at global scope, including functions written with C-style syntax.
