@@ -159,15 +159,7 @@ def_t *EX_Expression(int priority)
 				{
 					MS_ParseError("assignment not allowed to arrays");
 				}
-				if((unsigned)
-					(statements[numstatements-1].op-OP_LOAD_F) < 6)
-				{
-					// The preceding statement was an indirect.  Change it to
-					// an address of.
-					statements[numstatements-1].op = OP_ADDRESS;
-					def_pointer.type->aux_type = e->type;
-					e->type = def_pointer.type;
-				}
+				e = AddressOf(e);
 				e2 = EX_Expression(priority);
 			}
 			else
@@ -976,9 +968,12 @@ static def_t *AddressOf(def_t *e)
 	if((unsigned)(s->op-OP_LOAD_F) < 6 && e->name == NULL
 		&& e->tempIndex > 0 && e->tempIndex-1 == (unsigned short)s->c)
 	{
+		// [2026-12-13] Komi - A nested assignment can take another
+		// field's address before the outer store checks its target type.
+		type_t pointer = {ev_pointer};
+		pointer.aux_type = e->type;
 		s->op = OP_ADDRESS;
-		def_pointer.type->aux_type = e->type;
-		e->type = def_pointer.type;
+		e->type = PR_FindType(&pointer);
 	}
 	return e;
 }
@@ -1010,8 +1005,8 @@ static def_t *Increment(def_t *e, int tokenclass, qboolean postfix)
 	}
 	else
 	{
-		r = CO_GenCode(&pr_opcodes[add ? OP_ADDSTORE_F : OP_SUBSTORE_F],
-			one, e);
+		opcode_t *op = &pr_opcodes[add ? OP_ADDSTORE_F : OP_SUBSTORE_F];
+		r = postfix ? CO_GenCode(op, one, e) : CO_GenAssignment(op, one, e);
 	}
 	if(postfix)
 	{

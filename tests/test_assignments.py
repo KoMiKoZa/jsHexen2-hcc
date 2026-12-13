@@ -37,6 +37,74 @@ class Assignments(unittest.TestCase):
                     copies = [st[2] for st in code[first+1:second] if st[:2] == (store, OFS_RETURN)]
                     self.assertCountEqual(copies, [base + i * width for i in range(count)] + [left])
 
+    def test_field_read_is_not_a_store_target(self):
+        src = SOURCE + """
+entity self;
+.float health;
+float() f = { local float x; return pair(self.health, x=one()); };
+void write() {self.health=one();}
+"""
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                funcs, _ = compile_program(src, flags)
+                base, _, code = funcs['f']
+                self.assertEqual(code[0][0], 24)  # LOAD_F
+                self.assertIn((STORE_F, OFS_RETURN, base, 0), code)
+                call, = [st for st in code if st[0] == CALL2]
+                self.assertEqual(call[2], code[0][3])
+                write = funcs['write'][2]
+                self.assertEqual(write[0][0], 30)  # ADDRESS
+                self.assertIn((37, OFS_RETURN, write[0][3], 0), write)  # STOREP_F
+
+    def test_nested_field_types(self):
+        src = """entity self; .float health; .vector origin;
+void f() {self.origin = (self.health=2) * '1 2 3';}
+"""
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                funcs, _ = compile_program(src, flags)
+                code = funcs['f'][2]
+                self.assertEqual([st[0] for st in code if st[0] in (37, 38)], [37, 38])
+                self.assertEqual(code[-1][2], code[0][3])
+
+    def test_assignment_keeps_value_before_later_change(self):
+        for kind, init, changed, width, store in [
+                ('float', '1', '9', 1, STORE_F), ('vector', "'1 2 3'", "'4 5 6'", 3, STORE_V),
+                ('string', '"one"', '"two"', 1, 33)]:
+            src = f"""
+{kind} g={init};
+float() change={{g={changed};return 2;}};
+{kind}({kind} a,float b) pick={{return a;}};
+{kind}() test={{local {kind} x;return pick(x=g,change());}};
+void plain() {{local {kind} x; x=g;}}
+"""
+            for flags in MODES:
+                with self.subTest(kind=kind, flags=flags):
+                    funcs, _ = compile_program(src, flags)
+                    base, size, code = funcs['test']
+                    use, = [st for st in code if st[0] == CALL2]
+                    saved = use[2]
+                    self.assertTrue(base <= saved and saved+width <= base+size)
+                    change, = [i for i, st in enumerate(code) if st[0] == CALL0]
+                    self.assertTrue(any(st[0] == store and st[2] == saved for st in code[:change]))
+                    self.assertEqual(len(funcs['plain'][2]), 1)
+
+    def test_reassign_in_same_expression(self):
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                funcs, _ = compile_program(SOURCE + """
+float g;
+float() f={local float x; g=1;return pair(x=g,g=9);};
+float() h={g=1;return pair(g+=2,g=9);};
+""", flags)
+                for name in ('f', 'h'):
+                    code = funcs[name][2]
+                    g = code[0][2]
+                    call, = [st for st in code if st[0] == CALL2]
+                    self.assertNotEqual(call[2], g)
+                    later, = [i for i, st in enumerate(code) if i and st[0] == STORE_F and st[2] == g]
+                    self.assertTrue(any(st[0] == STORE_F and st[2] == call[2] for st in code[:later]))
+
     def test_no_spare_copies(self):
         for flags in MODES:
             with self.subTest(flags=flags):

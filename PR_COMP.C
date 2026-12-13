@@ -517,6 +517,12 @@ static void TrackReturn(def_t *d)
 	Pending[NumPending++] = d;
 }
 
+static const int storeOps[8] =
+{
+	0, OP_STORE_S, OP_STORE_F, OP_STORE_V,
+	OP_STORE_ENT, OP_STORE_FLD, OP_STORE_FNC, 0
+};
+
 def_t *CO_GenAssignment(opcode_t *op, def_t *source, def_t *target)
 {
 	def_t *value = CO_GenCode(op, source, target);
@@ -525,6 +531,17 @@ def_t *CO_GenAssignment(opcode_t *op, def_t *source, def_t *target)
 	if(value == source && source->retStatement)
 	{
 		TrackReturn(source);
+	}
+	else if(value && value->name && !CO_IsImmediate(value) && !value->tempIndex
+		&& value != &def_ret && !TK_TEST(TK_SEMICOLON))
+	{
+		// [2026-12-13] Komi - An enclosing expression needs the value
+		// at the store, even if a later call or argument changes the variable.
+		def_t *copy = calloc(1, sizeof(*copy));
+		copy->type = value->type;
+		copy->ofs = NewTemp(copy, numstatements, type_size[copy->type->type]);
+		CO_GenCode(&pr_opcodes[storeOps[copy->type->type]], value, copy);
+		return copy;
 	}
 	return value;
 }
@@ -581,30 +598,9 @@ static void NoteReturnUse(int statement, int bit, def_t *d)
 
 static void KeepReturn(def_t *d)
 {
-	int op;
+	int op = storeOps[d->type->type];
 	int size;
 
-	switch(d->type->type)
-	{
-	case ev_vector:
-		op = OP_STORE_V;
-		break;
-	case ev_string:
-		op = OP_STORE_S;
-		break;
-	case ev_entity:
-		op = OP_STORE_ENT;
-		break;
-	case ev_field:
-		op = OP_STORE_FLD;
-		break;
-	case ev_function:
-		op = OP_STORE_FNC;
-		break;
-	default:
-		op = OP_STORE_F;
-		break;
-	}
 	// [2026-11-14] Komi - -fte: code written for FTEQCC never had this bug,
 	// so the warning tells its author nothing
 	if(!hcc_Fte)
@@ -1770,11 +1766,6 @@ static void FteNegateImmediate(void)
 
 static void FteInitLocal(def_t *def, type_t *type)
 {
-	static const int storeOps[8] =
-	{
-		0, OP_STORE_S, OP_STORE_F, OP_STORE_V,
-		OP_STORE_ENT, OP_STORE_FLD, OP_STORE_FNC, 0
-	};
 	def_t *e;
 
 	e = EX_Expression(TOP_PRIORITY);
