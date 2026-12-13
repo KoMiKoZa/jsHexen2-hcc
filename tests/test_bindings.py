@@ -86,6 +86,21 @@ float(float health) h = {return 40 + 2;};
         for style in ('void(%s) f = {};', 'void f(%s) {}'):
             compile_case('void end_sys_fields; ' + style % args, error='more than eight')
 
+    def test_callback_names(self):
+        for style in ('float(float a, void(float x) cb) f = {return a;};',
+                      'float f(float a, void(float x) cb) {return a;}'):
+            for flags in MODES:
+                with self.subTest(style=style, flags=flags):
+                    funcs, _ = compile_layout(style, flags)
+                    base, size, widths, first = funcs['f']
+                    self.assertEqual((size, widths, first[1]), (2, (1, 1), base))
+
+    def test_mixed_alias(self):
+        for kind, field in [('float', 'a'), ('vector', 'a_y')]:
+            with self.subTest(kind=kind):
+                src = '%s a; void(%s a, .float %s) f = {};' % (kind, kind, field)
+                compile_case('void end_sys_fields; ' + src, error='already in use')
+
     def test_duplicates(self):
         for flags in MODES:
             for params in ('float p, float p', 'vector v, float v_y', 'float v_y, vector v'):

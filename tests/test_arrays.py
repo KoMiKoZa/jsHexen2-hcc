@@ -72,6 +72,18 @@ class Arrays(unittest.TestCase):
                 self.assertEqual(struct.unpack_from('<i2f', data, h[12] + 4 * base), (1, 3, 8))
                 self.assertEqual(struct.unpack_from('<2H', data, h[2] + 8 * start), (FETCH_F, base + 1))
 
+    def test_hidden_argument_in_global_layout(self):
+        for kind, width in [('float', 1), ('vector', 3)]:
+            src = '%s a; void(%s a) f = {}; float b; ' % (kind, kind)
+            data, header = compile_case(src + MARKERS)
+            h = struct.unpack_from('<15i', data)
+            start, base, size = struct.unpack_from('<3i', data, h[8]+36)
+            self.assertEqual(size, width)
+            self.assertIn('func_t\tf;\n' + '\tint\t:32;\n' * width + '\tfloat\tb;', header)
+            defs = struct.iter_unpack('<HHi', data[h[4]+8:h[4]+8*h[5]])
+            offset, = [ofs for _, ofs, n in defs if data[h[10]+n:h[10]+n+2] == b'b\0']
+            self.assertEqual(offset, base+width)
+
     def test_system_arrays(self):
         for flags in MODES:
             with self.subTest(flags=flags):

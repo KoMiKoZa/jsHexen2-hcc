@@ -219,6 +219,7 @@ def_t *CO_GenAssignment(opcode_t *op, def_t *source, def_t *target);
 void CO_GenCodeDirect(opcode_t *op, def_t *var_a, def_t *var_b,
 	def_t *var_c);
 def_t *CO_ParseImmediate(void);
+qboolean CO_IsImmediate(def_t *def);
 void CO_ParseDefs(void);
 def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 	qboolean allocate);
@@ -299,7 +300,7 @@ extern	eval_t		pr_immediate;
 void PR_PrintStatement (dstatement_t *s);
 
 type_t *PR_FindType(type_t *type);
-type_t *PR_ParseType(void);
+type_t *PR_ParseType(char names[][MAX_NAME]);
 char *PR_ParseName(void);
 
 extern int locals_end; // for tracking local variables vs temps

@@ -279,9 +279,9 @@ static def_t *Term(void)
 			e = EX_Expression(1);
 			t = e->type->type;
 			// a constant folds; 0 - v keeps -0 out of the progs
-			if(t == ev_float && e->initialized)
+			if(t == ev_float && CO_IsImmediate(e))
 				return MakeImmediate(&type_float, 0 - G_FLOAT(e->ofs), 0, 0);
-			if(t == ev_vector && e->initialized)
+			if(t == ev_vector && CO_IsImmediate(e))
 				return MakeImmediate(&type_vector, 0 - G_FLOAT(e->ofs),
 					0 - G_FLOAT(e->ofs+1), 0 - G_FLOAT(e->ofs+2));
 			if(t == ev_float)
@@ -898,7 +898,7 @@ static def_t *Truth(def_t *e)
 // 1/e, folded when e is a constant.
 static def_t *Reciprocal(def_t *e)
 {
-	if(e->initialized && e->type->type == ev_float && G_FLOAT(e->ofs) != 0)
+	if(CO_IsImmediate(e) && e->type->type == ev_float && G_FLOAT(e->ofs) != 0)
 	{
 		return MakeImmediate(&type_float, 1/G_FLOAT(e->ofs), 0, 0);
 	}
@@ -951,7 +951,7 @@ static opcode_t *FteCoerce(opcode_t *first, def_t **e, def_t **e2)
 	}
 	if(first == &pr_opcodes[OP_STORE_F])
 	{ // v = f sets all three components to f
-		if((*e2)->initialized)
+		if(CO_IsImmediate(*e2))
 		{
 			*e2 = MakeImmediate(&type_vector, G_FLOAT((*e2)->ofs),
 				G_FLOAT((*e2)->ofs), G_FLOAT((*e2)->ofs));
@@ -1043,7 +1043,7 @@ static def_t *VectorConstructor(void)
 		}
 	}
 	LX_Require("]");
-	if(c[0]->initialized && c[1]->initialized && c[2]->initialized)
+	if(CO_IsImmediate(c[0]) && CO_IsImmediate(c[1]) && CO_IsImmediate(c[2]))
 	{
 		return MakeImmediate(&type_vector, G_FLOAT(c[0]->ofs),
 			G_FLOAT(c[1]->ofs), G_FLOAT(c[2]->ofs));

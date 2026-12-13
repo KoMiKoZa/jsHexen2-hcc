@@ -1091,7 +1091,7 @@ Parses a variable type, including field and functions types
 
 char pr_parm_names[MAX_PARMS][MAX_NAME];
 
-type_t *PR_ParseType(void)
+type_t *PR_ParseType(char names[][MAX_NAME])
 {
 	type_t	new;
 	type_t	*type;
@@ -1105,7 +1105,7 @@ type_t *PR_ParseType(void)
 		}
 		memset(&new, 0, sizeof(new));
 		new.type = ev_field;
-		new.aux_type = PR_ParseType();
+		new.aux_type = PR_ParseType(NULL);
 		return PR_FindType(&new);
 	}
 
@@ -1152,9 +1152,13 @@ type_t *PR_ParseType(void)
 				{
 					MS_ParseError("more than eight parameters");
 				}
-				type = PR_ParseType();
+				type = PR_ParseType(NULL);
 				name = PR_ParseName();
-				strcpy (pr_parm_names[new.num_parms], name);
+				// [2026-12-13] Komi - Callback parameters must not replace the outer function's names.
+				if(names)
+				{
+					strcpy(names[new.num_parms], name);
+				}
 				new.parm_types[new.num_parms] = type;
 				new.num_parms++;
 			} while(TK_CHECK(TK_COMMA));

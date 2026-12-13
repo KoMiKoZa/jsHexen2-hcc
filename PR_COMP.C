@@ -1149,7 +1149,7 @@ void CO_TempEndProgram(qboolean quiet)
 			dstatement_t *st = &statements[s];
 			int src;
 
-			if(st->op == OP_RETURN)
+			if(st->op == OP_RETURN || st->op == OP_STORE_V)
 			{
 				src = (unsigned short)st->a;
 			}
@@ -1198,6 +1198,13 @@ void CO_TempEndProgram(qboolean quiet)
 	}
 }
 
+// [2026-12-13] Komi - A named initializer can change at run time, so
+// only literal operands can be folded before all functions are parsed.
+qboolean CO_IsImmediate(def_t *def)
+{
+	return def->name == ImmediateName;
+}
+
 static qboolean SameImmediate(def_t *cn)
 {
 	if(!cn->initialized || cn->type != pr_immediate_type)
@@ -1208,13 +1215,10 @@ static qboolean SameImmediate(def_t *cn)
 	{
 		return !STRCMP(G_STRING(cn->ofs), pr_immediate_string);
 	}
-	if(pr_immediate_type == &type_float)
-	{
-		return G_FLOAT(cn->ofs) == pr_immediate._float;
-	}
-	return G_FLOAT(cn->ofs) == pr_immediate.vector[0]
-		&& G_FLOAT(cn->ofs+1) == pr_immediate.vector[1]
-		&& G_FLOAT(cn->ofs+2) == pr_immediate.vector[2];
+	// [2026-12-13] Komi - The VM can test the raw bits of a float,
+	// so sharing +0 with -0 can change which branch runs.
+	return !memcmp(pr_globals+cn->ofs, &pr_immediate,
+		sizeof(*pr_globals)*type_size[cn->type->type]);
 }
 
 //==========================================================================
@@ -1280,7 +1284,7 @@ def_t *CO_ParseImmediate(void)
 		for(source = marker ? marker->next : NULL; source; source = source->next)
 		{
 			if(!source->scope && !source->arrayCount && !source->assigned
-				&& source->name != ImmediateName && SameImmediate(source))
+				&& !source->parentVector && !CO_IsImmediate(source) && SameImmediate(source))
 			{
 				cn->sharedSource = source;
 				cn->ofs = source->ofs;
@@ -1417,6 +1421,28 @@ static void ParseState(void)
 	CO_GenCode(&pr_opcodes[OP_STATE], s1, def);
 }
 
+static qboolean ParameterUses(def_t *parm, char *name)
+{
+	int i;
+
+	if(!STRCMP(parm->name, name))
+	{
+		return true;
+	}
+	if(parm->type == &type_vector)
+	{
+		for(i = 0; i < 3; i++)
+		{
+			parm = parm->next;
+			if(!STRCMP(parm->name, name))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 //==========================================================================
 //
 // ParseImmediateStatements
@@ -1459,8 +1485,7 @@ static function_t *ParseImmediateStatements(type_t *type)
 
 		for(j = 0; j < i; j++)
 		{
-			if(parm == defs[j] || parm->parentVector == defs[j]
-				|| defs[j]->parentVector == parm)
+			if(ParameterUses(defs[j], name) || ParameterUses(parm, defs[j]->name))
 			{
 				MS_ParseError("rename parameter %s: name or component already in use", name);
 			}
@@ -1792,7 +1817,7 @@ void CO_ParseDefs(void)
 		}
 	}
 
-	type = PR_ParseType();
+	type = PR_ParseType(pr_parm_names);
 
 	if(type == &type_union)
 	{
@@ -1864,6 +1889,15 @@ void CO_ParseDefs(void)
 					MS_ParseError("a number must follow - in the value of %s", name);
 				}
 				FteNegateImmediate();
+			}
+			// [2026-12-13] Komi - A component and its vector initialize
+			// the same storage, so neither may replace the other's value.
+			if((def->parentVector && def->parentVector->initialized)
+				|| (type == &type_vector && !elementCount
+					&& (def->next->initialized || def->next->next->initialized
+						|| def->next->next->next->initialized)))
+			{
+				MS_ParseError("'%s' : redefinition", name);
 			}
 			if(def->initialized && hcc_Fte && elementCount == 0
 				&& type->type != ev_function && pr_token_type == tt_immediate
@@ -2209,7 +2243,7 @@ static type_t *ParseUnionType(void)
 	type_t *type;
 	type_t newType;
 
-	type = PR_ParseType();
+	type = PR_ParseType(NULL);
 	if(type->type == ev_field)
 	{
 		MS_ParseError("union field types are implicit");
@@ -2312,7 +2346,7 @@ static void ParseCStyleFunctionDef(char *funcName, type_t *type)
 				{
 					MS_ParseError("more than eight parameters");
 				}
-				type = PR_ParseType();
+				type = PR_ParseType(NULL);
 				name = PR_ParseName();
 				strcpy(pr_parm_names[newType.num_parms], name);
 				newType.parm_types[newType.num_parms] = type;
