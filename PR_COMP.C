@@ -771,6 +771,20 @@ static int NewTemp(def_t *d, int statement, int size)
 	return NumTemps++;
 }
 
+// [2026-12-13] Komi - Redirect the original store so a later argument
+// that changes the source variable cannot change the value already read.
+def_t *CO_KeepArgument(int store)
+{
+	dstatement_t *st = &statements[store];
+	def_t *d = calloc(1, sizeof(def_t));
+
+	d->type = st->op == OP_STORE_V ? &type_vector : &type_float;
+	d->ofs = NewTemp(d, store, type_size[d->type->type]);
+	st->b = d->ofs;
+	TempRefs[store] |= TEMPREF_B;
+	return d;
+}
+
 void CO_PinTemp(def_t *d)
 {
 	if(d != NULL && d->tempIndex > 0)

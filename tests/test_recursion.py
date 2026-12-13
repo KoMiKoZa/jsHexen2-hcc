@@ -140,5 +140,68 @@ void() test = { foo(x + 1); x = 2; x = 3; };
                 self.assertEqual(code[-2][1], base + 1)
 
 
+class NestedArguments(unittest.TestCase):
+    def test_multiple_saved_arguments(self):
+        src = """
+float x;
+vector v;
+float(float a, float b, float c, vector d, float e) take = { return c + d_z + e; };
+float() change = { x = 9; v = '9 9 9'; return 4; };
+float() test = { return take(1, 2, x, v, change()); };
+"""
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                funcs, _ = compile_program(src, flags)
+                base, size, code = funcs['test']
+                inner, = [i for i, st in enumerate(code) if st[0] == CALL1 - 1]
+                outer, = [i for i, st in enumerate(code) if st[0] == CALL1 + 4]
+                used = set()
+                for op, dest, width in [(STORE_F, 10, 1), (STORE_V, 13, 3)]:
+                    # Only the outer call should receive these argument stores.
+                    stores = [st for st in code[inner+1:outer] if st[0] == op and st[2] == dest]
+                    self.assertEqual(len(stores), 1)
+                    if '-fte' in flags:
+                        self.assertEqual(inner, 0)  # Keep FTE's late reads.
+                        continue
+                    slot = stores[0][1]
+                    self.assertTrue(base <= slot and slot + width <= base + size)
+                    self.assertTrue(any(st[0] == op and st[2] == slot for st in code[:inner]))
+                    used.update(range(slot, slot + width))
+                if '-fte' not in flags:
+                    self.assertEqual(len(used), 4)
+
+    def test_recursive_argument(self):
+        src = """
+float(float a, float b, float c, float d) four = { return a*1000 + b*100 + c*10 + d; };
+float(float n) sumargs = {
+    if (n < 1) return 0;
+    return four(1, 2, n + 1, sumargs(n - 1));
+};
+"""
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                funcs, _ = compile_program(src, flags)
+                base, size, code = funcs['sumargs']
+                inner, = [i for i, st in enumerate(code) if st[0] == CALL1]
+                outer, = [i for i, st in enumerate(code) if st[0] == CALL1 + 3]
+                slots = [st[1] for st in code[inner+1:outer] if st[0] == STORE_F and st[2] == 10]
+                self.assertEqual(len(slots), 1)
+                self.assertTrue(base + 1 <= slots[0] < base + size)
+
+    def test_no_later_call(self):
+        src = """
+float x;
+float(float a, float b, float c, float d) four = { return c + d; };
+float() test = { return four(1, 2, x, x = 9); };
+"""
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                funcs, _ = compile_program(src, flags)
+                _, size, code = funcs['test']
+                self.assertEqual(size, 0)
+                self.assertEqual(len(code), 5)
+                self.assertEqual(code[1 if '-fte' in flags else 0][2], 10)
+
+
 if __name__ == '__main__':
     unittest.main()

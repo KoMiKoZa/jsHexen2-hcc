@@ -442,8 +442,11 @@ static def_t *ParseFunctionCall(def_t *func)
 {
 	def_t *e;
 	def_t *args[2];
-	def_t *late[8];
-	opcode_t *stores[8];
+	def_t *late[MAX_PARMS];
+	opcode_t *stores[MAX_PARMS];
+	int storeAt[MAX_PARMS];
+	int callsBefore;
+	int lastCallArg = 0;
 	int argCount;
 	int i;
 	qboolean extra;
@@ -468,7 +471,7 @@ static def_t *ParseFunctionCall(def_t *func)
 	{
 		do
 		{
-			if(argCount == 8)
+			if(argCount == MAX_PARMS)
 			{
 				MS_ParseError("more than eight parameters");
 			}
@@ -486,7 +489,12 @@ static def_t *ParseFunctionCall(def_t *func)
 						func->name, t->num_parms);
 				}
 			}
+			callsBefore = ex_FunctionCallCount;
 			e = EX_Expression(TOP_PRIORITY);
+			if(ex_FunctionCallCount != callsBefore)
+			{
+				lastCallArg = argCount;
+			}
 
 			if(argCount == 0 && func->name)
 			{ // Check for sound / model / file caching
@@ -526,13 +534,20 @@ static def_t *ParseFunctionCall(def_t *func)
 			}
 			else
 			{
+				storeAt[argCount] = numstatements;
 				CO_GenCode(stores[argCount], e, &def_parms[argCount]);
 			}
 			argCount++;
 		} while(TK_CHECK(TK_COMMA));
 		LX_Require(")");
-		for(i = 2; hcc_Fte && i < argCount; i++)
+		// [2026-12-13] Komi - A later call can reuse every argument slot,
+		// even when only a call inside its callee writes that slot.
+		for(i = 2; i < (hcc_Fte ? argCount : lastCallArg); i++)
 		{
+			if(!hcc_Fte)
+			{
+				late[i] = CO_KeepArgument(storeAt[i]);
+			}
 			CO_GenCode(stores[i], late[i], &def_parms[i]);
 		}
 	}

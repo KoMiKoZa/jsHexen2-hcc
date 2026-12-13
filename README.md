@@ -173,6 +173,16 @@ Code without a vector condition compiles to the same instructions as with Raven'
 `-noifvecfix` tests only x, as Raven's HCC did. To get the same result under any compiler, write
 the test as `if (self.velocity != '0 0 0')`.
 
+### Arguments survive a call in a later argument
+
+In `four(1, 2, 3, four(5, 6, 7, 8))`, Raven's HCC writes both `3` and `7` to the same
+argument slot. The outer call receives `7` as its third argument. This can happen to any
+argument from the third onward, even if the slot is overwritten inside another function.
+
+HCC now saves each affected value when it is evaluated and copies it to the argument slot
+after the nested calls. With `-fte`, HCC still reads these arguments after evaluating the
+last one, as FTEQCC does.
+
 ### Intermediate results survive recursion
 
 In `return fib(n - 1) + fib(n - 2);`, the second call can run the same expression again and
