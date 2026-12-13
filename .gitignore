@@ -7,3 +7,4 @@ progs.dat
 progs.lno
 progdefs.h
 files.dat
+__pycache__/

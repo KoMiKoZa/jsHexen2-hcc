@@ -22,7 +22,7 @@
 // MACROS ------------------------------------------------------------------
 
 // [2026-11-16] Komi - written into every progs with the options that shape it
-#define HCC_VERSION "1.0.3"
+#define HCC_VERSION "1.0.4"
 
 // [2026-11-14] Komi - These are the compiler's own table sizes, not limits
 // of the progs format; Storm Over Thyrion needs about 135,000 statements. A
@@ -92,6 +92,8 @@ typedef struct def_s
 	// result is kept in a temp.
 	int retStatement;
 	int nosave; // [2026-11-14] Komi - -fte: declared "nosave", never saved
+	int assigned;
+	struct def_s *sharedSource; // named global provisionally shared with this literal by -oi
 	int arrayCount;
 	int arrayElement; // [2026-12-13] Komi - A fetch copies the value, so writing to its result cannot update the array.
 } def_t;
@@ -121,7 +123,6 @@ typedef struct
 //	char				*file;		// source file with definition
 //	int					file_line;
 	struct def_s		*def;
-	int					parm_ofs[MAX_PARMS];
 } function_t;
 
 typedef struct

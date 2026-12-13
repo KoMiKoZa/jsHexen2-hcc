@@ -64,6 +64,9 @@ static void FteNegateImmediate(void);
 
 static int FrameIndex;
 static struct hash_element *HashTable[MS_HASH_TABLE_SIZE];
+static struct hash_element *ImmediateTable[MS_HASH_TABLE_SIZE];
+static char ImmediateName[] = "I+";
+static def_t *FindInScope(char *name, def_t *scope);
 static unsigned char TempRefs[MAX_STATEMENTS]; // operands holding a temp index
 static int LastReturnWrite = -1; // last statement that wrote OFS_RETURN
 
@@ -296,6 +299,7 @@ void CO_Init(void)
 static void InitHashTable(void)
 {
 	memset(HashTable, 0, sizeof(HashTable));
+	memset(ImmediateTable, 0, sizeof(ImmediateTable));
 }
 
 //==========================================================================
@@ -394,6 +398,15 @@ def_t *CO_GenCode(opcode_t *op, def_t *var_a, def_t *var_b)
 
 	if(op->right_associative)
 	{
+		if(var_b->name == ImmediateName)
+		{
+			MS_ParseError("cannot assign to a literal");
+		}
+		if(var_b->parentVector)
+		{
+			var_b->parentVector->assigned = true;
+		}
+		var_b->assigned = true;
 		if(op->tag < SPECIAL_ASSIGN_OP)
 		{ // Return right side operand for normal assigments.
 			statement->c = 0;
@@ -748,11 +761,64 @@ static int GlobalOperands(int op)
 	}
 }
 
+// [2026-12-13] Komi - A later function can write a global that looked
+// constant earlier, so retain which operands actually came from literals.
+typedef struct literal_ref_s
+{
+	short *operand;
+	def_t *literal;
+	struct literal_ref_s *next;
+} literal_ref_t;
+
+static literal_ref_t *SharedRefs;
+
+static void AllocateLiteral(def_t *literal)
+{
+	literal->ofs = numpr_globals;
+	numpr_globals += type_size[literal->type->type];
+	CO_CheckRegisters();
+	pr_global_defs[literal->ofs] = literal;
+	pr.def_tail->next = literal;
+	pr.def_tail = literal;
+}
+
+static void ResolveSharedLiterals(void)
+{
+	while(SharedRefs)
+	{
+		literal_ref_t *ref = SharedRefs;
+		def_t *literal = ref->literal;
+		def_t *source = literal->sharedSource;
+
+		if(source->assigned)
+		{
+			if(literal->ofs == source->ofs)
+			{
+				AllocateLiteral(literal);
+				memcpy(pr_globals+literal->ofs, pr_globals+source->ofs,
+					sizeof(*pr_globals)*type_size[literal->type->type]);
+			}
+			*ref->operand = literal->ofs;
+		}
+		SharedRefs = ref->next;
+		free(ref);
+	}
+}
+
 static void NoteTempRef(int statement, int bit, def_t *d)
 {
 	if(d == NULL || !(GlobalOperands(statements[statement].op) & bit))
 	{
 		return;
+	}
+	if(d->sharedSource)
+	{
+		dstatement_t *st = &statements[statement];
+		literal_ref_t *ref = malloc(sizeof(*ref));
+		ref->operand = bit == TEMPREF_A ? &st->a : bit == TEMPREF_B ? &st->b : &st->c;
+		ref->literal = d;
+		ref->next = SharedRefs;
+		SharedRefs = ref;
 	}
 	if(d->tempIndex < 0)
 	{
@@ -1073,6 +1139,7 @@ void CO_TempEndProgram(qboolean quiet)
 	int s;
 	int base;
 
+	ResolveSharedLiterals();
 	if(!hcc_OptimizeTemps)
 	{
 		// [2026-12-13] Komi - Private temps can end at the last global, so
@@ -1131,6 +1198,25 @@ void CO_TempEndProgram(qboolean quiet)
 	}
 }
 
+static qboolean SameImmediate(def_t *cn)
+{
+	if(!cn->initialized || cn->type != pr_immediate_type)
+	{
+		return false;
+	}
+	if(pr_immediate_type == &type_string)
+	{
+		return !STRCMP(G_STRING(cn->ofs), pr_immediate_string);
+	}
+	if(pr_immediate_type == &type_float)
+	{
+		return G_FLOAT(cn->ofs) == pr_immediate._float;
+	}
+	return G_FLOAT(cn->ofs) == pr_immediate.vector[0]
+		&& G_FLOAT(cn->ofs+1) == pr_immediate.vector[1]
+		&& G_FLOAT(cn->ofs+2) == pr_immediate.vector[2];
+}
+
 //==========================================================================
 //
 // CO_ParseImmediate
@@ -1151,13 +1237,13 @@ def_t *CO_ParseImmediate(void)
 	}
 	else if(pr_immediate_type == &type_float)
 	{
-		char tmpchar[40];
+		char tmpchar[64];
 		sprintf(tmpchar, "%.4f", pr_immediate._float);
 		index = MS_Hash(tmpchar);
 	}
 	else if(pr_immediate_type == &type_vector)
 	{
-		char tmpchar[80];
+		char tmpchar[192];
 		sprintf(tmpchar, "%.4f,%.4f,%.4f",
 			pr_immediate.vector[0], pr_immediate.vector[1],
 			pr_immediate.vector[2]);
@@ -1168,115 +1254,42 @@ def_t *CO_ParseImmediate(void)
 		MS_ParseError("weird immediate type");
 	}
 
-	for(cell = HashTable[index]; cell != NULL; cell = cell->next)
+	for(cell = ImmediateTable[index]; cell; cell = cell->next)
 	{
-		cn = cell->def;
-		if(!cn->initialized || (cn->type != pr_immediate_type))
+		if(SameImmediate(cell->def))
 		{
-			continue;
-		}
-		if(pr_immediate_type == &type_string)
-		{
-			if(!STRCMP(G_STRING(cn->ofs), pr_immediate_string))
-			{
-				return cn;
-			}
-		}
-		else if(pr_immediate_type == &type_float)
-		{
-			if(G_FLOAT(cn->ofs) == pr_immediate._float)
-			{
-				return cn;
-			}
-		}
-		else if(pr_immediate_type == &type_vector)
-		{
-			if((G_FLOAT(cn->ofs) == pr_immediate.vector[0])
-				&& (G_FLOAT(cn->ofs+1) == pr_immediate.vector[1])
-				&& (G_FLOAT(cn->ofs+2) == pr_immediate.vector[2]))
-			{
-				return cn;
-			}
-		}
-		else
-		{
-			MS_ParseError("weird immediate type");
+			return cell->def;
 		}
 	}
+
+	cn = calloc(1, sizeof(*cn));
+	cn->type = pr_immediate_type;
+	cn->name = ImmediateName;
+	cn->initialized = 1;
+	cell = malloc(sizeof(*cell));
+	cell->next = ImmediateTable[index];
+	cell->def = cn;
+	ImmediateTable[index] = cell;
 
 	if(hcc_OptimizeImmediates)
-	{ // Check for a constant with the same value
-		for(cn = pr.def_head.next; cn; cn = cn->next)
+	{
+		// [2026-12-13] Komi - The engine can change system globals without
+		// any store in the program, and locals belong to a call frame.
+		def_t *marker = FindInScope("end_sys_globals", NULL);
+		def_t *source;
+		for(source = marker ? marker->next : NULL; source; source = source->next)
 		{
-			if(!cn->initialized || (cn->type != pr_immediate_type))
+			if(!source->scope && !source->arrayCount && !source->assigned
+				&& source->name != ImmediateName && SameImmediate(source))
 			{
-				continue;
-			}
-			if(pr_immediate_type == &type_string)
-			{
-				if(!STRCMP(G_STRING(cn->ofs), pr_immediate_string))
-				{
-					cell = malloc(sizeof(struct hash_element));
-					cell->next = HashTable[index];
-					cell->def = cn;
-					HashTable[index] = cell;
-					return cn;
-				}
-			}
-			else if(pr_immediate_type == &type_float)
-			{
-				if(G_FLOAT(cn->ofs) == pr_immediate._float)
-				{
-					cell = malloc(sizeof(struct hash_element));
-					cell->next = HashTable[index];
-					cell->def = cn;
-					HashTable[index] = cell;
-					return cn;
-				}
-			}
-			else if(pr_immediate_type == &type_vector)
-			{
-				if((G_FLOAT(cn->ofs) == pr_immediate.vector[0])
-					&& ( G_FLOAT(cn->ofs+1) == pr_immediate.vector[1])
-					&& ( G_FLOAT(cn->ofs+2) == pr_immediate.vector[2]))
-				{
-					cell = malloc(sizeof(struct hash_element));
-					cell->next = HashTable[index];
-					cell->def = cn;
-					HashTable[index] = cell;
-					return cn;
-				}
-			}
-			else
-			{
-				MS_ParseError("weird immediate type");
+				cn->sharedSource = source;
+				cn->ofs = source->ofs;
+				return cn;
 			}
 		}
 	}
 
-	// Allocate a new one
-	cn = malloc(sizeof(def_t));
-	memset(cn, 0, sizeof(*cn));
-	cn->next = NULL;
-	pr.def_tail->next = cn;
-	pr.def_tail = cn;
-
-	cell = malloc(sizeof(struct hash_element));
-	cell->next = HashTable[index];
-	cell->def = cn;
-	HashTable[index] = cell;
-
-	cn->type = pr_immediate_type;
-	//cn->name = "IMMEDIATE";
-	cn->name = "I+";
-	cn->initialized = 1;
-	cn->scope = NULL; // Always share immediates
-
-	// Copy the immediate to the global area
-	cn->ofs = numpr_globals;
-	pr_global_defs[cn->ofs] = cn;
-	numpr_globals += type_size[pr_immediate_type->type];
-	CO_CheckRegisters();
+	AllocateLiteral(cn);
 	if(pr_immediate_type == &type_string)
 	{
 		pr_immediate.string = CopyString(pr_immediate_string);
@@ -1413,7 +1426,7 @@ static void ParseState(void)
 static function_t *ParseImmediateStatements(type_t *type)
 {
 	int i;
-	qboolean hasFieldParm = false;
+	int j;
 	function_t *f;
 	def_t *defs[MAX_PARMS];
 	def_t *scopeDef;
@@ -1439,32 +1452,31 @@ static function_t *ParseImmediateStatements(type_t *type)
 
 	for(i = 0; i < type->num_parms; i++)
 	{
-		if(type->parm_types[i]->type == ev_field)
-		{
-			hasFieldParm = true;
-			break;
-		}
-	}
-
-	// Define the parms
-	for(i = 0; i < type->num_parms; i++)
-	{
 		int start = numpr_globals;
+		int width = type_size[type->parm_types[i]->type];
+		char *name = pr_parm_names[i];
+		def_t *parm = PR_GetDef(type->parm_types[i], name, pr_scope, true);
 
-		defs[i] = PR_GetDef(type->parm_types[i], pr_parm_names[i],
-			pr_scope, true);
-		f->parm_ofs[i] = defs[i]->ofs;
-		// [2026-12-13] Komi - The VM copies parameters consecutively, so a
-		// global alias can shift a field argument into the wrong slot.
-		if(hasFieldParm && (defs[i]->ofs != start
-			|| numpr_globals-start != type_size[type->parm_types[i]->type]))
+		for(j = 0; j < i; j++)
 		{
-			MS_ParseError("rename parameter %s: name or component already in use",
-				pr_parm_names[i]);
+			if(parm == defs[j] || parm->parentVector == defs[j]
+				|| defs[j]->parentVector == parm)
+			{
+				MS_ParseError("rename parameter %s: name or component already in use", name);
+			}
 		}
-		if(i > 0 && f->parm_ofs[i] < f->parm_ofs[i-1])
+		defs[i] = parm;
+		if(!parm->scope)
 		{
-			MS_ParseError("bad parm order");
+			// [2026-12-13] Komi - Raven resolves the name to the global, but
+			// the VM still copies the argument into the function's frame.
+			numpr_globals += width;
+			CO_CheckRegisters();
+			MS_ParseWarning("parameter %s uses the global, ignoring the argument", name);
+		}
+		if((parm->scope && parm->ofs != start) || numpr_globals-start != width)
+		{
+			MS_ParseError("rename parameter %s: name or component already in use", name);
 		}
 	}
 	// [2026-11-13] Komi - The saved locals range ended at the last
@@ -1522,6 +1534,44 @@ static function_t *ParseImmediateStatements(type_t *type)
 	return f;
 }
 
+static int DefHash(char *name, def_t *scope)
+{
+	char key[2*MAX_NAME+2];
+
+	if(!scope)
+	{
+		return MS_Hash(name);
+	}
+	sprintf(key, "%s:%s", name, scope->name);
+	return MS_Hash(key);
+}
+
+static def_t *FindInScope(char *name, def_t *scope)
+{
+	struct hash_element *cell;
+
+	for(cell = HashTable[DefHash(name, scope)]; cell; cell = cell->next)
+	{
+		if(cell->def->scope == scope && !STRCMP(cell->def->name, name))
+		{
+			return cell->def;
+		}
+	}
+	return NULL;
+}
+
+// [2026-12-13] Komi - Only ordinary Raven declarations can reuse a global.
+// A hash collision must never decide whether a local shadows it.
+static def_t *FindDeclaration(char *name, def_t *scope)
+{
+	def_t *def = FindInScope(name, scope);
+	if(!def && scope && !hcc_Fte)
+	{
+		def = FindInScope(name, NULL);
+	}
+	return def;
+}
+
 //==========================================================================
 //
 // PR_GetDef
@@ -1537,79 +1587,57 @@ def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 	def_t *def;
 	def_t *elementDef;
 	char element[MAX_NAME+2];
-	char key[2*MAX_NAME];
 	qboolean fieldParm = scope && allocate && type && type->type == ev_field;
-	int index = 0;
-	struct hash_element *cell = NULL;
+	int index;
+	struct hash_element *cell;
 
-	if(scope != NULL)
+	if(!allocate)
 	{
-		sprintf(key, "%s:%s", name, scope->name);
-		index = MS_Hash(key);
+		def = FindInScope(name, scope);
+		if(!def && scope)
+		{
+			def = FindInScope(name, NULL);
+		}
 	}
 	else
 	{
-		index = MS_Hash(name);
+		def = fieldParm ? FindInScope(name, scope) : FindDeclaration(name, scope);
 	}
-
-	for(cell = HashTable[index]; cell != NULL; cell = cell->next)
+	if(def)
 	{
-		def = cell->def;
-		if(!STRCMP(def->name, name))
-		{ // Found a match
-			// [2026-12-13] Komi - A field parameter needs its own slot even
-			// when its scoped name and the global field hash to the same bucket.
-			if(def->scope != scope && (def->scope || fieldParm))
-			{
-				continue;
-			}
-			if(fieldParm)
-			{
-				MS_ParseError("duplicate field parameter %s", name);
-			}
-			if(allocate && def->arrayCount)
-			{
-				MS_ParseError("array redefinition: %s", name);
-			}
-			if(type && def->type != type)
-			{ // Type mismatch
-				MS_ParseError("type mismatch on redeclaration of %s", name);
-			}
-			return def;
-		}
-	}
-
-	// [2026-12-13] Komi - Keep Raven's global lookup for ordinary declarations
-	// outside -fte, but always read a field argument from the VM's parameter slot.
-	if(scope != NULL && !fieldParm && !(hcc_Fte && allocate))
-	{
-		index = MS_Hash(name);
-		for(cell = HashTable[index]; cell != NULL; cell = cell->next)
+		if(fieldParm)
 		{
-			def = cell->def;
-			if(!STRCMP(def->name, name))
-			{ // Found a match
-				if(def->scope && def->scope != scope)
-				{ // In a different function
-					continue;
-				}
-				if(allocate && def->arrayCount)
-				{
-					MS_ParseError("array redefinition: %s", name);
-				}
-				if(type && def->type != type)
-				{ // Type mismatch
-					MS_ParseError("type mismatch on redeclaration of %s",
-						name);
-				}
-				return def;
-			}
+			MS_ParseError("duplicate field parameter %s", name);
 		}
+		if(allocate && def->arrayCount)
+		{
+			MS_ParseError("array redefinition: %s", name);
+		}
+		if(type && def->type != type)
+		{
+			MS_ParseError("type mismatch on redeclaration of %s", name);
+		}
+		return def;
 	}
-
-	if(allocate == false)
+	if(!allocate)
 	{
 		return NULL;
+	}
+
+	// [2026-12-13] Komi - A vector needs three consecutive words, even
+	// when an existing scalar has the right type for one component.
+	if(type->type == ev_vector || (type->type == ev_field && !scope
+		&& type->aux_type->type == ev_vector))
+	{
+		char axis;
+		for(axis = 'x'; axis <= 'z'; axis++)
+		{
+			sprintf(element, "%s_%c", name, axis);
+			if(FindDeclaration(element, scope))
+			{
+				MS_ParseError("cannot declare vector %s: %s already in use", name, element);
+			}
+		}
 	}
 
 	// [2026-12-13] Komi - A .vector parameter has no component fields,
@@ -1629,6 +1657,7 @@ def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 		}
 	}
 
+	index = DefHash(name, scope);
 	// Allocate a new def
 	def = malloc(sizeof(def_t));
 	memset(def, 0, sizeof(*def));
@@ -1927,7 +1956,7 @@ void CO_ParseDefs(void)
 				}
 				continue;
 			}
-			else if(pr_immediate_type != type)
+			else if(pr_token_type != tt_immediate || pr_immediate_type != type)
 			{
 				MS_ParseError("wrong immediate type for %s", name);
 			}
@@ -2038,7 +2067,6 @@ static def_t *NewVarDef(char *name, type_t *type)
 	def_t *def;
 	int index;
 	struct hash_element *cell;
-	char key[2*MAX_NAME];
 
 	// Allocate the array def
 	def = malloc(sizeof(def_t));
@@ -2048,15 +2076,7 @@ static def_t *NewVarDef(char *name, type_t *type)
 	pr.def_tail = def;
 
 	// Add it to the hash table
-	if(pr_scope != NULL)
-	{
-		sprintf(key, "%s:%s", name, pr_scope->name);
-		index = MS_Hash(key);
-	}
-	else
-	{
-		index = MS_Hash(name);
-	}
+	index = DefHash(name, pr_scope);
 	cell = malloc(sizeof(struct hash_element));
 	cell->next = HashTable[index];
 	cell->def = def;
@@ -2081,7 +2101,6 @@ static int ParseArray(char *name, type_t *type)
 {
 	int count;
 	etype_t t;
-	def_t *existing;
 
 	t = type->type;
 	if(t == ev_field)
@@ -2093,8 +2112,7 @@ static int ParseArray(char *name, type_t *type)
 	{
 		MS_ParseError("bad array type");
 	}
-	existing = PR_GetDef(NULL, name, pr_scope, false);
-	if(existing && (!hcc_Fte || existing->scope == pr_scope))
+	if(FindDeclaration(name, pr_scope))
 	{
 		MS_ParseError("array redefinition");
 	}
@@ -2215,6 +2233,10 @@ static void ParseFunctionDef(def_t *def, type_t *type)
 	dfunction_t *df;
 	int locals_start;
 
+	if(def->initialized)
+	{
+		MS_ParseError("'%s' : redefinition", def->name);
+	}
 	locals_start = locals_end = numpr_globals;
 	pr_scope = def;
 	TempBeginFunction();
@@ -2286,6 +2308,10 @@ static void ParseCStyleFunctionDef(char *funcName, type_t *type)
 		{
 			do
 			{
+				if(newType.num_parms >= MAX_PARMS)
+				{
+					MS_ParseError("more than eight parameters");
+				}
 				type = PR_ParseType();
 				name = PR_ParseName();
 				strcpy(pr_parm_names[newType.num_parms], name);

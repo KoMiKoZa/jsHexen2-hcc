@@ -1148,6 +1148,10 @@ type_t *PR_ParseType(void)
 		{
 			do
 			{
+				if(new.num_parms >= MAX_PARMS)
+				{
+					MS_ParseError("more than eight parameters");
+				}
 				type = PR_ParseType();
 				name = PR_ParseName();
 				strcpy (pr_parm_names[new.num_parms], name);

@@ -63,13 +63,19 @@ class FieldParameters(unittest.TestCase):
                 self.assertEqual(data[56:60], ref[56:60])
 
     def test_mixed_parameter_layout(self):
-        for global_name, kind in [('value', 'float'), ('value_y', 'vector')]:
-            with self.subTest(name=global_name):
-                src = '.float health; void end_sys_fields; float ' + global_name + ';\n'
-                src += 'void(' + kind + ' value, .float health) pick = {};'
-                compile_case(src, error='rename parameter value')
-                compile_case(src, ('-fte',))
-                compile_case(src.replace(' value,', ' other,'))
+        for flags in MODES:
+            with self.subTest(flags=flags):
+                src = '.float health; void end_sys_fields; float value;\n'
+                src += 'float(float value, .float health, entity e) pick = {return e.health;};'
+                data, _ = compile_case(src, flags)
+                h = struct.unpack_from('<15i', data)
+                start, base, size = struct.unpack_from('<3i', data, h[8]+36)
+                self.assertEqual(size, 3)
+                load = struct.unpack_from('<3H', data, h[2]+8*start)
+                self.assertEqual(load, (LOAD_F, base+2, base+1))
+                src = src.replace('float value;', 'float value_y;').replace('float value,', 'vector value,')
+                compile_case(src, flags, error=None if '-fte' in flags else 'value_y')
+                compile_case(src.replace(' value,', ' other,'), flags)
 
     def test_duplicate_field_parameter(self):
         compile_case('void end_sys_fields;\nvoid(.float fld, .float fld) f = {};',
