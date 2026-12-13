@@ -836,6 +836,11 @@ void PrintFunction (char *name)
 		MS_Error ("No function names \"%s\"", name);
 	df = functions + i;	
 	
+	if (df->first_statement < 0)
+	{
+		printf ("Builtin %s: %d\n", name, -df->first_statement);
+		return;
+	}
 	printf ("Statements for %s:\n", name);
 	ds = statements + df->first_statement;
 	while (1)

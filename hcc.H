@@ -22,7 +22,7 @@
 // MACROS ------------------------------------------------------------------
 
 // [2026-11-16] Komi - written into every progs with the options that shape it
-#define HCC_VERSION "1.0.5"
+#define HCC_VERSION "1.0.6"
 
 // [2026-11-14] Komi - These are the compiler's own table sizes, not limits
 // of the progs format; Storm Over Thyrion needs about 135,000 statements. A
@@ -205,6 +205,7 @@ extern qboolean hcc_ShowUnrefFuncs;
 void LX_Init(void);
 void LX_NewSourceFile(char *fileText);
 void LX_Fetch(void);
+int LX_BuiltinNumber(void);
 qboolean LX_Check(char *string);
 qboolean LX_CheckFetch(char *string);
 void LX_Require(char *string);

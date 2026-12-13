@@ -10,6 +10,7 @@
 // HEADER FILES ------------------------------------------------------------
 
 #include "hcc.h"
+#include <limits.h>
 
 // MACROS ------------------------------------------------------------------
 
@@ -59,7 +60,7 @@ int hcc_Fte;
 
 static qboolean AfterOperand; // the previous token ends an operand (-fte)
 
-static char FrameMacroNames[MAX_FRAME_DEFS][24];
+static char FrameMacroNames[MAX_FRAME_DEFS][MAX_NAME];
 static int FrameMacroValues[MAX_FRAME_DEFS];
 static int FrameMacroBookmarks[MAX_BOOKMARKS];
 static int FrameMacroCount;
@@ -739,6 +740,16 @@ static void FindFrameMacro(void)
 {
 	int i;
 
+	if(hcc_Fte)
+	{ // [2026-11-14] Komi - -fte: "$frame1||x" ends the name at "|", as in FTEQCC
+		char *end;
+		for(end = pr_token; ASCIIToChrCode[(unsigned char)*end] == CHR_LETTER
+			|| ASCIIToChrCode[(unsigned char)*end] == CHR_NUMBER; end++)
+			;
+		pr_file_p -= strlen(end);
+		*end = 0;
+	}
+
 	for(i = 0; i < FrameMacroCount; i++)
 	{
 		if(!strcmp(pr_token, FrameMacroNames[i]))
@@ -779,12 +790,86 @@ static qboolean SimpleGetToken(void)
 		&& c != '(' && c != ')'
 		&& c != '[' && c != ']')
 	{
+		if(i >= (int)sizeof(pr_token)-1)
+		{
+			MS_ParseError("frame token too long");
+		}
 		pr_token[i] = tolower(c);
 		i++;
 		pr_file_p++;
 	}
 	pr_token[i] = 0;
 	return true;
+}
+
+static void BadBuiltinNumber(void)
+{
+	MS_ParseError("builtin number must be a positive integer (1 to %d)", INT_MAX);
+}
+
+static int BuiltinDigits(int radix)
+{
+	int digit, value = 0;
+
+	while((digit = DigitValue((unsigned char)*pr_file_p, radix)) != -1)
+	{
+		if(value > (INT_MAX-digit)/radix)
+		{
+			BadBuiltinNumber();
+		}
+		value = value*radix + digit;
+		pr_file_p++;
+	}
+	return value;
+}
+
+// [2026-12-14] Komi - A builtin ID goes directly into the function table, so rounding it to a float can call a different builtin.
+int LX_BuiltinNumber(void)
+{
+	int value;
+
+	LexWhitespace();
+	if(*pr_file_p == '$')
+	{
+		pr_file_p++;
+		if(!SimpleGetToken())
+		{
+			BadBuiltinNumber();
+		}
+		FindFrameMacro();
+		value = (int)pr_immediate._float;
+	}
+	else if(pr_file_p[0] == '0' && (pr_file_p[1] == 'x' || pr_file_p[1] == 'X'))
+	{
+		pr_file_p += 2;
+		value = BuiltinDigits(16);
+	}
+	else
+	{
+		value = BuiltinDigits(10);
+		if(*pr_file_p == '_')
+		{
+			if(value < 2 || value > 36)
+			{
+				BadBuiltinNumber();
+			}
+			pr_file_p++;
+			value = BuiltinDigits(value);
+		}
+		else if(*pr_file_p == '.')
+		{
+			pr_file_p++;
+			while(*pr_file_p == '0')
+			{
+				pr_file_p++;
+			}
+		}
+	}
+	if(value <= 0 || DigitValue((unsigned char)*pr_file_p, 36) != -1)
+	{
+		BadBuiltinNumber();
+	}
+	return value;
 }
 
 //==========================================================================
@@ -813,6 +898,14 @@ static void LexGrab(void)
 			{
 				MS_ParseError("bad frame value, %s = %d", pr_token,
 					FrameMacroIndex);
+			}
+			if(FrameMacroCount >= MAX_FRAME_DEFS)
+			{
+				MS_ParseError("too many frame macros (maximum %d)", MAX_FRAME_DEFS);
+			}
+			if(strlen(pr_token) >= MAX_NAME)
+			{
+				MS_ParseError("frame name too long (maximum %d characters)", MAX_NAME-1);
 			}
 			strcpy(FrameMacroNames[FrameMacroCount], pr_token);
 			FrameMacroValues[FrameMacroCount] = FrameMacroIndex;
@@ -879,16 +972,6 @@ static void LexGrab(void)
 	}
 	else
 	{ // Look for a frame name macro
-		if(hcc_Fte)
-		{ // [2026-11-14] Komi - -fte: "$frame1||x" ends the name at "|", as in FTEQCC
-			char *end;
-
-			for(end = pr_token; ASCIIToChrCode[(unsigned char)*end] == CHR_LETTER
-				|| ASCIIToChrCode[(unsigned char)*end] == CHR_NUMBER; end++)
-				;
-			pr_file_p -= strlen(end);
-			*end = 0;
-		}
 		FindFrameMacro();
 	}
 }

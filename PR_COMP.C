@@ -1446,18 +1446,16 @@ static function_t *ParseImmediateStatements(type_t *type)
 	def_t *scopeDef;
 	def_t *searchDef;
 
+	if(TK_TEST(TK_NUMBERSIGN))
+	{
+		MS_ParseError("use ':' instead of '#' with a positive builtin number");
+	}
 	f = malloc(sizeof(function_t));
 
 	// Check for builtin function definition
-	if(TK_CHECK(TK_COLON))
+	if(TK_TEST(TK_COLON))
 	{
-		if(pr_token_type != tt_immediate
-			|| pr_immediate_type != &type_float
-			|| pr_immediate._float != (int)pr_immediate._float)
-		{
-			MS_ParseError("bad builtin immediate");
-		}
-		f->builtin = (int)pr_immediate._float;
+		f->builtin = LX_BuiltinNumber();
 		LX_Fetch();
 		return f;
 	}
@@ -2358,12 +2356,13 @@ static void ParseCStyleFunctionDef(char *funcName, type_t *type)
 	}
 
 	// [2026-11-14] Komi - -fte: "void f(float a) = [frames] { ... }"
-	if(hcc_Fte && TK_TEST(TK_ASSIGN))
+	if(TK_CHECK(TK_ASSIGN) && !hcc_Fte && !TK_TEST(TK_NUMBERSIGN))
 	{
-		LX_Fetch();
+		MS_ParseError("unexpected '=' after function declaration");
 	}
 
 	if(TK_TEST(TK_LBRACE)
+		|| TK_TEST(TK_NUMBERSIGN)
 		|| TK_TEST(TK_LBRACKET)
 		|| TK_TEST(TK_COLON))
 	{

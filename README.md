@@ -3,7 +3,7 @@
 # jsHexen2 HexenC Compiler
 
 ![License: GPL v2](https://img.shields.io/badge/License-GPL_v2-blue.svg)
-![HCC](https://img.shields.io/badge/hcc-1.0.5-orange.svg)
+![HCC](https://img.shields.io/badge/hcc-1.0.6-orange.svg)
 ![Base](https://img.shields.io/badge/base-Raven_HCC-8B0000.svg)
 
 > [!TIP]
@@ -55,7 +55,7 @@ It compiles HexenC as Raven's HCC defines it. For a mod written for FTEQCC, add 
 | `-nowarnings` | Print no warnings. |
 | `-urfunc` | List functions that are never referenced. |
 | `-progdefs` | Also write `progdefs.h`, the engine-facing globals and fields, to the current folder. Only engine source code uses it. |
-| `-asm <function ...>` | Print the compiled statements of these functions. |
+| `-asm <function ...>` | Print the statements of each function or its builtin number. |
 
 Besides `progs.dat`, HCC writes `files.dat` (the precache lists) to the current folder, or to the
 `-src` folder.
@@ -230,6 +230,20 @@ jsHexen2 runs only numeric switches. HCC warns about string, vector, entity and 
 switches and still emits the original instructions for other engines. For jsHexen2,
 use a float switch or a series of `if` statements.
 
+### Builtin declarations
+
+Use a colon and the positive number that your engine assigns to the builtin.
+For example, either of these forms declares Hexen II's `setmodel`.
+
+```c
+void setmodel(entity e, string m) : 3;
+void(entity e, string m) setmodel = :3;
+```
+
+HCC accepts whole numbers from 1 through 2147483647. It checks that the number
+fits in the function table. The engine determines which numbers are available.
+Both modes reject `#` in place of `:`, including with `-fte`.
+
 ### Function declarations and callbacks
 
 Declare functions at global scope, including functions written with C-style syntax.
@@ -396,7 +410,7 @@ If your mod compiles with `-fte` but plays differently than with FTEQCC, please
   its own. Read the vector into a local `vector` to use its components.
 - `-quiet` also hides the `temps:` line, which reports how intermediate results share globals.
 - Each progs names the compiler and the options that built it, in one string such as
-  `jsHexen2-hcc 1.0.5 -fte -ot`, which you can find with a text or hex viewer. After the version
+  `jsHexen2-hcc 1.0.6 -fte -ot`, which you can find with a text or hex viewer. After the version
   come `-fte` if it was given, `-ot` (the default) or `-noot`, then any of `-noretfix`,
   `-noifvecfix`, `-oi` and `-on` that were given. Nothing reads it, so every engine loads the file
   as before. It contains no date, so rebuilding the same source with the same options gives an

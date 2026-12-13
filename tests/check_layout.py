@@ -16,8 +16,10 @@ def check_layout(data):
     for i in range(1, h[9]):
         f = struct.unpack_from('<7i8B', data, h[8] + 36*i)
         start, base, size = f[:3]
-        if start <= 0:
+        if start < 0:
             continue
+        if not 0 < start < h[3]:
+            raise AssertionError(f'function {i} starts at {start}, statements {h[3]}')
         bodies += 1
         widths = f[7:7+max(0, f[6])]
         if (f[6] < -1 or f[6] > 8 or any(w not in (1, 3) for w in widths)
