@@ -696,7 +696,6 @@ typedef struct
 	int defStatement;
 	int lastUse;
 	int size;
-	qboolean pinned;
 	qboolean argumentCopy;
 	int ofs; // saved offset, 0 pending private allocation, -1 in the shared pool
 	int cell;
@@ -866,14 +865,6 @@ def_t *CO_KeepArgument(int store)
 	return d;
 }
 
-void CO_PinTemp(def_t *d)
-{
-	if(d != NULL && d->tempIndex > 0)
-	{
-		Temps[d->tempIndex-1].pinned = true;
-	}
-}
-
 static int FindPoolCells(temppool_t *pool, tempinfo_t *t, qboolean own)
 {
 	int i, j;
@@ -980,11 +971,11 @@ void CO_TempFlush(void)
 	for(i = 0; i < NumTemps; i++)
 	{
 		t = &Temps[i];
-		// [2026-12-13] Komi - Case values and partially written vectors need
+		// [2026-12-13] Komi - Partially written vectors need
 		// private slots, but a call can still overwrite those slots on reentry.
 		// [2026-12-13] Komi - Reuse argument space between calls even with
 		// -noot so a long sequence of calls cannot exhaust the VM stack.
-		own = (!hcc_OptimizeTemps && !t->argumentCopy) || t->pinned
+		own = (!hcc_OptimizeTemps && !t->argumentCopy)
 			|| statements[t->defStatement].op == OP_MULSTOREP_V;
 		save = false;
 		for(s = t->defStatement+1; s < t->lastUse; s++)

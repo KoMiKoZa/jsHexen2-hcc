@@ -227,7 +227,6 @@ void CO_CheckRegisters(void);
 void CO_CheckStatements(void);
 void CO_TempFlush(void);
 def_t *CO_KeepArgument(int store);
-void CO_PinTemp(def_t *d);
 void CO_TempEndProgram(qboolean quiet);
 def_t *CO_NewReturn(type_t *type, char *name);
 void CO_KeepReturns(def_t *a, def_t *b, def_t *c);
