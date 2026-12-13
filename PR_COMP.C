@@ -1499,9 +1499,9 @@ def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 {
 	def_t *def;
 	def_t *elementDef;
-	char element[MAX_NAME];
-
-	char key[100];
+	char element[MAX_NAME+2];
+	char key[2*MAX_NAME];
+	qboolean fieldParm = scope && allocate && type && type->type == ev_field;
 	int index = 0;
 	struct hash_element *cell = NULL;
 
@@ -1520,9 +1520,15 @@ def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 		def = cell->def;
 		if(!STRCMP(def->name, name))
 		{ // Found a match
-			if(def->scope && def->scope != scope)
-			{ // In a different function
+			// [2026-12-13] Komi - A field parameter needs its own slot even
+			// when its scoped name and the global field hash to the same bucket.
+			if(def->scope != scope && (def->scope || fieldParm))
+			{
 				continue;
+			}
+			if(fieldParm)
+			{
+				MS_ParseError("duplicate field parameter %s", name);
 			}
 			if(type && def->type != type)
 			{ // Type mismatch
@@ -1532,10 +1538,9 @@ def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 		}
 	}
 
-	// [2026-11-14] Komi - -fte: a parameter or local declared with a global's
-	// name is a new variable that hides the global, as in FTEQCC. Without -fte HCC
-	// finds the global here and the "local" is that global.
-	if(scope != NULL && !(hcc_Fte && allocate))
+	// [2026-12-13] Komi - Keep Raven's global lookup for ordinary declarations
+	// outside -fte, but always read a field argument from the VM's parameter slot.
+	if(scope != NULL && !fieldParm && !(hcc_Fte && allocate))
 	{
 		index = MS_Hash(name);
 		for(cell = HashTable[index]; cell != NULL; cell = cell->next)
@@ -1560,6 +1565,23 @@ def_t *PR_GetDef(type_t *type, char *name, def_t *scope,
 	if(allocate == false)
 	{
 		return NULL;
+	}
+
+	// [2026-12-13] Komi - A .vector parameter has no component fields,
+	// so e.name_x would still read the unrelated global field.
+	if(fieldParm && type->aux_type->type == ev_vector)
+	{
+		char axis;
+		for(axis = 'x'; axis <= 'z'; axis++)
+		{
+			sprintf(element, "%s_%c", name, axis);
+			elementDef = PR_GetDef(NULL, element, NULL, false);
+			if(elementDef && elementDef->type->type == ev_field)
+			{
+				MS_ParseError("rename .vector parameter %s: %s is a global field",
+					name, element);
+			}
+		}
 	}
 
 	// Allocate a new def

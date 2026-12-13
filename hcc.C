@@ -434,7 +434,7 @@ def_t	*PR_DefForFieldOfs (gofs_t ofs)
 	
 	for (d=pr.def_head.next ; d ; d=d->next)
 	{
-		if (d->type->type != ev_field)
+		if (d->scope || d->type->type != ev_field)
 			continue;
 		if (*((int *)&pr_globals[d->ofs]) == ofs)
 			return d;
@@ -767,6 +767,9 @@ int	PR_WriteProgdefs (char *filename)
 	PD_Print ("typedef struct\n{\n");
 	for (d=pr.def_head.next ; d ; d=d->next)
 	{
+		// [2026-12-13] Komi - Only entity fields belong in the engine layout and its CRC.
+		if (d->scope)
+			continue;
 		if (!strcmp (d->name, "end_sys_fields"))
 			break;
 			

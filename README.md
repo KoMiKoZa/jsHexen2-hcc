@@ -290,7 +290,10 @@ your mod compiles with `-fte` but plays differently than with FTEQCC, please
   Raven's HCC also gave it a field of its own: an unused slot on every entity, and a field name in
   the progs that other compilers don't write. Engines that compare field names when loading a
   save, jsHexen2 among them, could then refuse saves after the progs was rebuilt with another
-  compiler. The compiled code is unchanged.
+  compiler. A parameter such as `.float health` now refers to the field passed in even when
+  `health` is also a global field. For a `.vector` parameter, choose a name whose `_x`, `_y`
+  and `_z` components are free of global fields. A field parameter has no component fields of
+  its own. Read the vector into a local `vector` to use its components.
 - `-quiet` also hides the `temps:` line, which reports how intermediate results share globals.
 - Each progs names the compiler and the options that built it, in one string such as
   `jsHexen2-hcc 1.0.2 -fte -ot`, which you can find with a text or hex viewer. After the version
