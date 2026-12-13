@@ -752,6 +752,7 @@ int	PR_WriteProgdefs (char *filename)
 	int		i;
 
 	int nextGlobal = RESERVED_OFS;
+	int nextField = 0;
 
 	progdefsLength = 0;
 
@@ -792,6 +793,12 @@ int	PR_WriteProgdefs (char *filename)
 		if (d->type->type != ev_field)
 			continue;
 
+		// [2026-12-13] Komi - The generated C struct cannot represent overlapping fields, even when the marker is absent.
+		if(G_INT(d->ofs) != nextField)
+		{
+			MS_Error("field %s overlaps another field in progdefs.h: move the union after end_sys_fields", d->name);
+		}
+		nextField += (d->arrayCount ? d->arrayCount : 1)*type_size[d->type->aux_type->type];
 		d = PD_Member(d, d->type->aux_type->type);
 	}
 	PD_Print ("} entvars_t;\n\n");

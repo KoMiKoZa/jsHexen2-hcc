@@ -1821,6 +1821,10 @@ void CO_ParseDefs(void)
 		name = PR_ParseName();
 		if(TK_CHECK(TK_LPAREN))
 		{
+			if(pr_scope)
+			{
+				MS_ParseError("fields and functions must be global");
+			}
 			ParseCStyleFunctionDef(name, type);
 			return;
 		}
