@@ -1,0 +1,64 @@
+"""Check loop targets and the placement of switch dispatch tables."""
+import unittest
+
+from test_fields import compile_case
+from test_recursion import MODES, compile_program
+
+GOTO, SWITCH_F, CASE, CASERANGE = 61, 98, 103, 104
+
+
+def code(body, flags):
+    source = 'float k=3; float() test={local float x; x=0;' + body + 'return x;};'
+    return compile_program(source, flags)[0]['test'][2]
+
+
+class Flow(unittest.TestCase):
+    def test_single_statement_loops(self):
+        for flags in MODES:
+            forms = ['loop %s', 'while(1) %s', 'until(0) %s', 'do %s while(0);',
+                     'do %s until(1);', 'while(x<2){while(1) %s x=x+1;}']
+            if '-fte' in flags:
+                forms.append('for(x=0;x<2;x=x+1) %s')
+            for form in forms:
+                for body in ('break;', 'if(1) break;', 'if(0) break; else continue;', 'continue;'):
+                    with self.subTest(flags=flags, form=form, body=body):
+                        self.assertEqual(code(form % body, flags), code(form % ('{' + body + '}'), flags))
+
+    def test_continue_through_switch(self):
+        for flags in MODES:
+            body = 'while(x<2){x=x+1;switch(x){case 1:continue;default:break;}while(0) break;}'
+            stmts = code(body, flags)
+            i = next(i for i, st in enumerate(stmts) if st[0] == SWITCH_F) + 1
+            self.assertEqual(stmts[i][0], GOTO)
+            self.assertEqual((i + stmts[i][1]) & 65535, 1)  # Outer while test, after x=0.
+
+    def test_dispatch(self):
+        for flags in MODES:
+            for tail in ('x=4;', 'x=4;break;', 'if(x)break;', 'while(0)break;', ''):
+                with self.subTest(flags=flags, tail=tail):
+                    stmts = code('switch(3){case k:x=7;break;default:' + tail + '}', flags)
+                    i = next(i for i, st in enumerate(stmts) if st[0] == SWITCH_F)
+                    table = i + stmts[i][2]
+                    self.assertEqual(stmts[table][0], CASE)
+                    self.assertEqual(stmts[table-1][0], GOTO)
+                    self.assertEqual(table-1 + stmts[table-1][1], len(stmts)-1)
+                    self.assertLess((table+1 + stmts[table+1][1]) & 65535, table)
+            stmts = code('switch(x){case 1,2 .. k:x=7;break;}', flags)
+            self.assertEqual([st[0] for st in stmts[-3:-1]], [CASE, CASERANGE])
+
+    def test_skipped_calculations(self):
+        for flags in MODES:
+            for label in ('1+2', '1|2', '1+1 .. 4', '2 .. 2+2', '1, k+1', 'test()'):
+                with self.subTest(flags=flags, label=label):
+                    src = 'void end_sys_fields; float k=3; float() test={switch(3){case '
+                    compile_case(src + label + ':break;}return 0;};', flags, error='case value')
+
+    def test_default_scope(self):
+        src = 'void end_sys_fields; void test(){'
+        compile_case(src + 'default:;}', error='misplaced default')
+        compile_case(src + 'switch(3){default:break;default:break;}}', error='duplicate default')
+        compile_case(src + 'switch(3){default:switch(2){default:break;}break;}}')
+
+
+if __name__ == '__main__':
+    unittest.main()
