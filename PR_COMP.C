@@ -1396,6 +1396,7 @@ static void ParseState(void)
 static function_t *ParseImmediateStatements(type_t *type)
 {
 	int i;
+	qboolean hasFieldParm = false;
 	function_t *f;
 	def_t *defs[MAX_PARMS];
 	def_t *scopeDef;
@@ -1419,12 +1420,31 @@ static function_t *ParseImmediateStatements(type_t *type)
 
 	f->builtin = 0;
 
+	for(i = 0; i < type->num_parms; i++)
+	{
+		if(type->parm_types[i]->type == ev_field)
+		{
+			hasFieldParm = true;
+			break;
+		}
+	}
+
 	// Define the parms
 	for(i = 0; i < type->num_parms; i++)
 	{
+		int start = numpr_globals;
+
 		defs[i] = PR_GetDef(type->parm_types[i], pr_parm_names[i],
 			pr_scope, true);
 		f->parm_ofs[i] = defs[i]->ofs;
+		// [2026-12-13] Komi - The VM copies parameters consecutively, so a
+		// global alias can shift a field argument into the wrong slot.
+		if(hasFieldParm && (defs[i]->ofs != start
+			|| numpr_globals-start != type_size[type->parm_types[i]->type]))
+		{
+			MS_ParseError("rename parameter %s: name or component already in use",
+				pr_parm_names[i]);
+		}
 		if(i > 0 && f->parm_ofs[i] < f->parm_ofs[i-1])
 		{
 			MS_ParseError("bad parm order");

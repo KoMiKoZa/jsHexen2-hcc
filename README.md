@@ -294,6 +294,8 @@ your mod compiles with `-fte` but plays differently than with FTEQCC, please
   `health` is also a global field. For a `.vector` parameter, choose a name whose `_x`, `_y`
   and `_z` components are free of global fields. A field parameter has no component fields of
   its own. Read the vector into a local `vector` to use its components.
+  In a function taking a field, HCC also flags ordinary parameter names that reuse a global
+  slot and would shift the arguments. Rename the conflicting parameter.
 - `-quiet` also hides the `temps:` line, which reports how intermediate results share globals.
 - Each progs names the compiler and the options that built it, in one string such as
   `jsHexen2-hcc 1.0.2 -fte -ot`, which you can find with a text or hex viewer. After the version

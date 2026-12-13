@@ -62,6 +62,15 @@ class FieldParameters(unittest.TestCase):
                 self.assertEqual(data[4:8], ref[4:8])
                 self.assertEqual(data[56:60], ref[56:60])
 
+    def test_mixed_parameter_layout(self):
+        for global_name, kind in [('value', 'float'), ('value_y', 'vector')]:
+            with self.subTest(name=global_name):
+                src = '.float health; void end_sys_fields; float ' + global_name + ';\n'
+                src += 'void(' + kind + ' value, .float health) pick = {};'
+                compile_case(src, error='rename parameter value')
+                compile_case(src, ('-fte',))
+                compile_case(src.replace(' value,', ' other,'))
+
     def test_duplicate_field_parameter(self):
         compile_case('void end_sys_fields;\nvoid(.float fld, .float fld) f = {};',
                      error='duplicate field parameter fld')
