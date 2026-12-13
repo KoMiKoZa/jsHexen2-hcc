@@ -78,12 +78,17 @@ the C library; other compilers are untested.
 
 To run the regression tests after building, use Python 3 and PowerShell.
 
-~~~powershell
+```powershell
 foreach ($test in Get-ChildItem tests\test_*.py) {
     python $test.FullName
     if ($LASTEXITCODE) { throw "$test failed" }
 }
-~~~
+```
+
+To check a full build, run `python tests\check_layout.py path\to\progs.dat`. It checks that
+each function's saved range can hold its arguments and that the three-word copies for calls,
+returns, and vector stores fit in the global storage. A passing result cannot tell you whether
+an expression computes the right value.
 
 ## What's different from Raven's HCC
 
@@ -218,7 +223,7 @@ for it.
 
 ### Parameter and vector names
 
-If a parameter has the same name and type as a global, Raven's rules make the name refer to
+By default, an ordinary parameter with the same name and type as a global refers to
 the global. HCC warns you and reserves the full argument slot so the next argument still reaches
 the right parameter. Rename the parameter to read the value passed by the caller. With `-fte`,
 the parameter already hides the global.
@@ -237,7 +242,7 @@ storage. Initialize either a vector or its individual components. Initializing b
 
 A global initializer such as `float a = b;` used to take the most recent literal in the file.
 HCC now requires a literal here. The same applies to local declarations unless you use `-fte`,
-which evaluates local initializers on each call.
+which evaluates non-array local initializers on each call.
 
 ### Arrays
 
@@ -251,7 +256,7 @@ before a global array, and hidden argument slots before later system globals.
 
 ### Locals declared with a value
 
-A local declared with a value, such as `float n = 4;`, gets a warning. HCC stores the value in the
+By default, a local declared with a value, such as `float n = 4;`, gets a warning. HCC stores the value in the
 progs, and no code assigns it. A call normally starts with that value anyway, because the engine
 restores a function's locals when it returns, but a nested call into the same function starts
 with the outer call's current value. Other compilers assign it on every call. Assign it in the

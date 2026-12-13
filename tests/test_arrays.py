@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from check_layout import check_layout
+
 HCC = Path(__file__).resolve().parents[1] / 'release' / 'hcc.exe'
 MODES = ((), ('-fte',))
 MARKERS = 'void end_sys_globals; void end_sys_fields;\n'
@@ -24,6 +26,7 @@ def compile_case(source, flags=(), error=None):
         if p.returncode:
             raise AssertionError(p.stdout + p.stderr)
         data = (root / 'progs.dat').read_bytes()
+        check_layout(data)
         return data, (root / 'progdefs.h').read_text()
 
 

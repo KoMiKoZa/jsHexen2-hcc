@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from check_layout import check_layout
+
 HCC = Path(__file__).resolve().parents[1] / 'release' / 'hcc.exe'
 MODES = ((), ('-noot',), ('-fte',), ('-fte', '-noot'))
 # PR_COMP.H
@@ -21,6 +23,7 @@ def compile_program(source, flags):
         if p.returncode:
             raise AssertionError(p.stdout + p.stderr)
         data = (root / 'progs.dat').read_bytes()
+        check_layout(data)
 
     h = struct.unpack_from('<15i', data)
     funcs = {}

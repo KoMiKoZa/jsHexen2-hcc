@@ -2,6 +2,7 @@
 import struct
 import unittest
 
+from check_layout import check_layout
 from test_fields import MODES, compile_case
 
 
@@ -24,6 +25,20 @@ def compile_layout(src, flags=()):
 
 
 class Bindings(unittest.TestCase):
+    def test_layout_checks(self):
+        src = 'void end_sys_fields; float(float a, float b) f={return b;};'
+        data, _ = compile_case(src)
+        h = struct.unpack_from('<15i', data)
+        broken = bytearray(data)
+        struct.pack_into('<i', broken, h[8]+36+8, 1)
+        with self.assertRaisesRegex(AssertionError, 'arguments'):
+            check_layout(broken)
+        broken = bytearray(data)
+        start = struct.unpack_from('<i', data, h[8]+36)[0]
+        struct.pack_into('<H', broken, h[2]+8*start+2, h[13]-1)
+        with self.assertRaisesRegex(AssertionError, 'three words'):
+            check_layout(broken)
+
     def test_global_alias(self):
         for flags in MODES:
             # routine15406 puts health and health:routine15406 in the same hash bucket.
