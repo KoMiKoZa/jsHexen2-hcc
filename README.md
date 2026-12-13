@@ -183,6 +183,9 @@ HCC now saves each affected value when it is evaluated and copies it to the argu
 after the nested calls. With `-fte`, HCC still reads these arguments after evaluating the
 last one, as FTEQCC does.
 
+Even with `-noot`, successive calls can reuse the space reserved for argument copies.
+Ordinary expression results still get separate registers with `-noot`.
+
 ### Intermediate results survive recursion
 
 In `return fib(n - 1) + fib(n - 2);`, the second call can run the same expression again and

@@ -671,6 +671,7 @@ typedef struct
 	int lastUse;
 	int size;
 	qboolean pinned;
+	qboolean argumentCopy;
 	int ofs; // saved offset, 0 pending private allocation, -1 in the shared pool
 	int cell;
 } tempinfo_t;
@@ -780,6 +781,7 @@ def_t *CO_KeepArgument(int store)
 
 	d->type = st->op == OP_STORE_V ? &type_vector : &type_float;
 	d->ofs = NewTemp(d, store, type_size[d->type->type]);
+	Temps[d->ofs].argumentCopy = true;
 	st->b = d->ofs;
 	TempRefs[store] |= TEMPREF_B;
 	return d;
@@ -901,7 +903,9 @@ void CO_TempFlush(void)
 		t = &Temps[i];
 		// [2026-12-13] Komi - Case values and partially written vectors need
 		// private slots, but a call can still overwrite those slots on reentry.
-		own = !hcc_OptimizeTemps || t->pinned
+		// [2026-12-13] Komi - Reuse argument space between calls even with
+		// -noot so a long sequence of calls cannot exhaust the VM stack.
+		own = (!hcc_OptimizeTemps && !t->argumentCopy) || t->pinned
 			|| statements[t->defStatement].op == OP_MULSTOREP_V;
 		save = false;
 		for(s = t->defStatement+1; s < t->lastUse; s++)

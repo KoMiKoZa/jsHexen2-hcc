@@ -188,6 +188,22 @@ float(float n) sumargs = {
                 self.assertEqual(len(slots), 1)
                 self.assertTrue(base + 1 <= slots[0] < base + size)
 
+    def test_repeated_argument_copies(self):
+        # 185 sets of 11 words plus the callee's 14 would overflow the VM's 2048.
+        src = """
+float(float a, float b, vector c, float d, vector e, float f, vector g, float h) eight = {
+    return c_x + e_y + g_z + h;
+};
+float() noop = { return 1; };
+float() test = {
+"""
+        src += "eight(0, 0, '1 2 3', 1, '4 5 6', 2, '7 8 9', noop());\n" * 185
+        src += "return 1; };"
+        for flags in [(), ('-noot',)]:
+            with self.subTest(flags=flags):
+                funcs, _ = compile_program(src, flags)
+                self.assertEqual(funcs['test'][1], 11)
+
     def test_no_later_call(self):
         src = """
 float x;
