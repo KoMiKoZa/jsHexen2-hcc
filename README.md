@@ -3,7 +3,7 @@
 # jsHexen2 HexenC Compiler
 
 ![License: GPL v2](https://img.shields.io/badge/License-GPL_v2-blue.svg)
-![HCC](https://img.shields.io/badge/hcc-1.0.4-orange.svg)
+![HCC](https://img.shields.io/badge/hcc-1.0.5-orange.svg)
 ![Base](https://img.shields.io/badge/base-Raven_HCC-8B0000.svg)
 
 > [!TIP]
@@ -84,6 +84,12 @@ foreach ($test in Get-ChildItem tests\test_*.py) {
     if ($LASTEXITCODE) { throw "$test failed" }
 }
 ```
+
+For optional comparisons with FTEQCC, set `FTEQCC_5630` and `FTEQCC_F09AC7C` to the
+executables built from [r5630](https://github.com/fte-team/fteqw/tree/a5c1adc630cd8ca5fb2a48b17782d15af955017f)
+and [f09ac7c](https://github.com/fte-team/fteqw/tree/f09ac7cccd2d713ddf881d3f1324703082c2cfe4).
+Run `python tests/test_callbacks.py`. Each comparison uses FTEQCC's `-Th2` target and
+is skipped when its variable is unset.
 
 To check a full build, run `python tests\check_layout.py path\to\progs.dat`. It checks that
 each function's saved range can hold its arguments and that the three-word copies for calls,
@@ -227,11 +233,16 @@ use a float switch or a series of `if` statements.
 ### Function declarations and callbacks
 
 Declare functions at global scope, including functions written with C-style syntax.
-An assigned handler must return the expected type and accept matching types for the
-arguments it uses. It may ignore trailing arguments. A zero-argument entity callback
-assigned a handler that expects arguments produces a warning for compatibility with
-Raven's game code. The missing arguments have no defined values. Use a wrapper that
-supplies them if the handler needs them.
+The handler must accept the argument types the callback supplies. It can ignore
+trailing arguments. Return types must match, with one exception under `-fte`.
+A `void` callback can use a handler that returns a value. HCC warns that the
+callback ignores the result. For example, you can assign a `float()` handler to
+`self.use` declared as `.void() use`. The handler still runs when called.
+
+For compatibility with Raven's code, a zero-argument entity callback can take a
+handler that expects arguments if their return types match. HCC warns because
+the missing arguments have undefined values. Use a wrapper to supply them.
+Callback field aliases must match exactly.
 
 ### Intermediate results survive recursion
 
@@ -353,9 +364,13 @@ Two things keep Raven's meaning under `-fte`: `x (-) BITS` on a global clears th
 With `-fte`, the warnings about the overwritten return value and about `if (vector)` are off. They
 mark places where the code's meaning changes from Raven's HCC, and code written for FTEQCC has none.
 
-`-fte` is new. It has been tested on Storm Over Thyrion, whose source compiles unchanged. Mathuzzz,
-its author, built it with `-fte` and played its Winter through to the courtyard on uHexen2. If
-your mod compiles with `-fte` but plays differently than with FTEQCC, please
+Some code accepted by FTEQCC needs a small change. For example, in the versions of
+Storm Over Thyrion we tested, `th_pain` supplies the attacker and damage, while
+`player_pain` expects the damage type between them. Use a two-argument wrapper
+that passes all three values to `player_pain`. The [callback rules](#function-declarations-and-callbacks)
+also apply with `-fte`.
+
+If your mod compiles with `-fte` but plays differently than with FTEQCC, please
 [open an issue](https://github.com/KoMiKoZa/jsHexen2-hcc/issues).
 
 ### Smaller changes
@@ -381,7 +396,7 @@ your mod compiles with `-fte` but plays differently than with FTEQCC, please
   its own. Read the vector into a local `vector` to use its components.
 - `-quiet` also hides the `temps:` line, which reports how intermediate results share globals.
 - Each progs names the compiler and the options that built it, in one string such as
-  `jsHexen2-hcc 1.0.4 -fte -ot`, which you can find with a text or hex viewer. After the version
+  `jsHexen2-hcc 1.0.5 -fte -ot`, which you can find with a text or hex viewer. After the version
   come `-fte` if it was given, `-ot` (the default) or `-noot`, then any of `-noretfix`,
   `-noifvecfix`, `-oi` and `-on` that were given. Nothing reads it, so every engine loads the file
   as before. It contains no date, so rebuilding the same source with the same options gives an

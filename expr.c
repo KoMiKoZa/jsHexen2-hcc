@@ -102,6 +102,7 @@ static void CheckCallbackAssignment(type_t *target, type_t *source)
 {
 	int i;
 	qboolean field = target->type == ev_pointer;
+	qboolean discardReturn;
 
 	if(field)
 	{
@@ -125,7 +126,8 @@ static void CheckCallbackAssignment(type_t *target, type_t *source)
 		}
 		return;
 	}
-	if(target->aux_type != source->aux_type)
+	discardReturn = target->aux_type != source->aux_type;
+	if(discardReturn && (!hcc_Fte || target->aux_type != &type_void))
 	{
 		MS_ParseError("incompatible callback return type");
 	}
@@ -135,7 +137,7 @@ static void CheckCallbackAssignment(type_t *target, type_t *source)
 		if(i >= target->num_parms)
 		{
 			// [2026-12-13] Komi - Raven assigns pain and death handlers to zero-argument entity callbacks.
-			if(field && target->num_parms == 0)
+			if(field && target->num_parms == 0 && !discardReturn)
 			{
 				MS_ParseWarning("callback field supplies no arguments but the handler expects %d",
 					source->num_parms);
@@ -147,6 +149,10 @@ static void CheckCallbackAssignment(type_t *target, type_t *source)
 		{
 			MS_ParseError("incompatible callback parameter %d", i+1);
 		}
+	}
+	if(discardReturn)
+	{
+		MS_ParseWarning("void callback discards the handler's return value");
 	}
 }
 
