@@ -23,6 +23,14 @@ jobs:
         shell: cmd
         run: call build_vs2022.bat
 
+      - name: Test compiler
+        shell: pwsh
+        run: |
+          foreach ($test in Get-ChildItem tests\test_*.py) {
+            python $test.FullName
+            if ($LASTEXITCODE) { throw "$test failed" }
+          }
+
       - name: Package
         shell: pwsh
         run: |

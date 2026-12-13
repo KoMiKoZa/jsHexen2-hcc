@@ -3,7 +3,7 @@
 # jsHexen2 HexenC Compiler
 
 ![License: GPL v2](https://img.shields.io/badge/License-GPL_v2-blue.svg)
-![HCC](https://img.shields.io/badge/hcc-1.0.3-orange.svg)
+![HCC](https://img.shields.io/badge/hcc-1.0.4-orange.svg)
 ![Base](https://img.shields.io/badge/base-Raven_HCC-8B0000.svg)
 
 > [!TIP]
@@ -48,7 +48,7 @@ It compiles HexenC as Raven's HCC defines it. For a mod written for FTEQCC, add 
 | `-noot` | Give every intermediate result a global of its own, as Raven's HCC did (see [Room for much more code](#room-for-much-more-code)). |
 | `-noretfix` | In an expression with two calls, let the later call overwrite the earlier result, as Raven's HCC did. |
 | `-noifvecfix` | Test only x in `if (vector)` and the other vector conditions, as Raven's HCC did. |
-| `-oi` | Share immediates (constants) with named constants of the same value. |
+| `-oi` | Share literals with matching initialized globals when no HexenC code writes to them. |
 | `-on` | Write a smaller name table: locals and unsaved globals get no names. |
 | `-quiet` | Print less. |
 | `-fileinfo` | Print the size of each compiled file. |
@@ -76,13 +76,22 @@ build_vs2022.bat
 The compiler is written to `release\hcc.exe`. The source is plain C with no dependencies besides
 the C library; other compilers are untested.
 
+To run the regression tests after building, use Python 3 and PowerShell.
+
+~~~powershell
+foreach ($test in Get-ChildItem tests\test_*.py) {
+    python $test.FullName
+    if ($LASTEXITCODE) { throw "$test failed" }
+}
+~~~
+
 ## What's different from Raven's HCC
 
 ### Room for much more code
 
-**A progs needs about 80% fewer globals.** With the default options, HCC 1.0.3 builds
-[jsHexen2 Progs at 9b682a6](https://github.com/KoMiKoZa/jsHexen2-progs/tree/9b682a6)
-using 12,723 of the 65,536 globals available. With `-noot`, that same source exceeds the limit.
+**A progs needs about 80% fewer globals.** With the default options, HCC 1.0.4 builds
+[jsHexen2 Progs at fbbfb36](https://github.com/KoMiKoZa/jsHexen2-progs/tree/fbbfb36)
+using 12,727 of the 65,536 globals available. With `-noot`, that same source exceeds the limit.
 
 An intermediate result is a value an expression computes on the way, such as `a + b` in
 `c = (a + b) * d;`.
@@ -184,6 +193,10 @@ last one, as FTEQCC does.
 Even with `-noot`, successive calls can reuse the space reserved for argument copies.
 Ordinary expression results still get separate registers with `-noot`.
 
+An assignment can pass a call's result on to another expression. In `pair(x = one(), two())`,
+the first argument keeps the result of `one()` even after `two()` runs. As with other return
+value fixes, `-noretfix` restores the original behavior.
+
 ### Intermediate results survive recursion
 
 In `return fib(n - 1) + fib(n - 2);`, the second call can run the same expression again and
@@ -202,6 +215,39 @@ call's values. This compiler always saves them. jsHexen2 Progs has 105 such func
 
 Only the size of the saved range changes; the instructions are the same, and there is no switch
 for it.
+
+### Parameter and vector names
+
+If a parameter has the same name and type as a global, Raven's rules make the name refer to
+the global. HCC warns you and reserves the full argument slot so the next argument still reaches
+the right parameter. Rename the parameter to read the value passed by the caller. With `-fte`,
+the parameter already hides the global.
+
+A vector needs three consecutive words. Before declaring `value`, check that `value_x`,
+`value_y`, and `value_z` are available. HCC reports the conflicting name, including for a
+vector field. With `-fte`, locals and parameters may hide global names. Duplicate parameter
+names are errors, and names inside a callback signature belong only to that signature.
+
+### Literals and initializers
+
+Changing `label` after `string label = "label";` leaves the literal `"label"` intact.
+With `-oi`, HCC can reuse a matching initialized global even for a literal in another function.
+If the program writes to the global or a component of that vector, the literal gets separate
+storage. Initialize either a vector or its individual components. Initializing both is an error.
+
+A global initializer such as `float a = b;` used to take the most recent literal in the file.
+HCC now requires a literal here. The same applies to local declarations unless you use `-fte`,
+which evaluates local initializers on each call.
+
+### Arrays
+
+Initialize an array in its declaration and read it with a float index, as in `values[i]`.
+HCC rejects indexing a scalar, using a nonnumeric index, and assigning to an array or one of
+its elements. Older compilers could accept `values[i] = 5;` and silently leave the element
+unchanged. With `-fte`, a local array can hide a global of the same name.
+
+For engine authors, `progdefs.h` and its CRC account for system array lengths, the bounds word
+before a global array, and hidden argument slots before later system globals.
 
 ### Locals declared with a value
 
@@ -277,6 +323,10 @@ your mod compiles with `-fte` but plays differently than with FTEQCC, please
 
 ### Smaller changes
 
+- With `-fte`, HCC rejects a second body for the same function even when it omits `=`.
+  Vector construction, conversion from a float to a vector, vector division, and negation
+  read the current value of a variable even when its declaration gave it an initial value.
+
 - A file that ends inside a `//` or `/* */` comment, with no newline after it, compiles. Raven's
   HCC failed on it.
 - The compiler holds up to 524,288 statements and 65,536 definitions; Storm Over Thyrion needs
@@ -292,11 +342,9 @@ your mod compiles with `-fte` but plays differently than with FTEQCC, please
   `health` is also a global field. For a `.vector` parameter, choose a name whose `_x`, `_y`
   and `_z` components are free of global fields. A field parameter has no component fields of
   its own. Read the vector into a local `vector` to use its components.
-  In a function taking a field, HCC also flags ordinary parameter names that reuse a global
-  slot and would shift the arguments. Rename the conflicting parameter.
 - `-quiet` also hides the `temps:` line, which reports how intermediate results share globals.
 - Each progs names the compiler and the options that built it, in one string such as
-  `jsHexen2-hcc 1.0.3 -fte -ot`, which you can find with a text or hex viewer. After the version
+  `jsHexen2-hcc 1.0.4 -fte -ot`, which you can find with a text or hex viewer. After the version
   come `-fte` if it was given, `-ot` (the default) or `-noot`, then any of `-noretfix`,
   `-noifvecfix`, `-oi` and `-on` that were given. Nothing reads it, so every engine loads the file
   as before. It contains no date, so rebuilding the same source with the same options gives an
