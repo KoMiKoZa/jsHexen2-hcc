@@ -25,9 +25,6 @@ typedef enum
 	SCONTEXT_FUNCTION,
 	SCONTEXT_IF,
 	SCONTEXT_ELSE,
-	SCONTEXT_DO,
-	SCONTEXT_WHILE,
-	SCONTEXT_UNTIL,
 	SCONTEXT_SWITCH,
 	SCONTEXT_LOOP
 } scontext_t;
@@ -54,7 +51,7 @@ typedef struct
 
 // PRIVATE FUNCTION PROTOTYPES ---------------------------------------------
 
-static void ParseStatement(scontext_t owner);
+static qboolean ParseStatement(scontext_t owner);
 static void ParseReturn(void);
 static void ParseLoop(void);
 static void ParseWhile(void);
@@ -74,10 +71,8 @@ static void AddCase(etype_t type, def_t *value1, def_t *value2,
 	qboolean isDefault);
 static int GetCaseInfo(caseInfo_t **info);
 static void AddBreak(void);
-static qboolean BreakAncestor(void);
 static void FixBreaks(void);
 static void AddContinue(void);
-static qboolean ContinueAncestor(void);
 static void FixContinues(int statement);
 
 // EXTERNAL DATA DECLARATIONS ----------------------------------------------
@@ -95,46 +90,10 @@ static int BreakIndex;
 static int ContinueIndex;
 static int StatementIndex;
 static int ContextLevel;
-static scontext_t ContextHistory[MAX_STATEMENT_DEPTH];
+static int LoopLevel;
 static caseInfo_t CaseInfo[MAX_CASE];
 static patchInfo_t BreakInfo[MAX_BREAK];
 static patchInfo_t ContinueInfo[MAX_CONTINUE];
-
-static int EnterContext[] =
-{
-	0,		// SCONTEXT_FUNCTION
-	0,		// SCONTEXT_IF
-	0,		// SCONTEXT_ELSE
-	1,		// SCONTEXT_DO
-	1,		// SCONTEXT_WHILE
-	1,		// SCONTEXT_UNTIL
-	1,		// SCONTEXT_SWITCH
-	1		// SCONTEXT_LOOP
-};
-
-static qboolean BreakAllowed[] =
-{
-	false,	// SCONTEXT_FUNCTION
-	false,	// SCONTEXT_IF
-	false,	// SCONTEXT_ELSE
-	true,	// SCONTEXT_DO
-	true,	// SCONTEXT_WHILE
-	true,	// SCONTEXT_UNTIL
-	true,	// SCONTEXT_SWITCH
-	true	// SCONTEXT_LOOP
-};
-
-static qboolean ContinueAllowed[] =
-{
-	false,	// SCONTEXT_FUNCTION
-	false,	// SCONTEXT_IF
-	false,	// SCONTEXT_ELSE
-	true,	// SCONTEXT_DO
-	true,	// SCONTEXT_WHILE
-	true,	// SCONTEXT_UNTIL
-	false,	// SCONTEXT_SWITCH
-	true	// SCONTEXT_LOOP
-};
 
 // CODE --------------------------------------------------------------------
 
@@ -151,6 +110,7 @@ void ST_ParseStatement(void)
 	ContinueIndex = 0;
 	StatementIndex = 0;
 	ContextLevel = 0;
+	LoopLevel = 0;
 	ParseStatement(SCONTEXT_FUNCTION);
 }
 
@@ -160,69 +120,70 @@ void ST_ParseStatement(void)
 //
 //==========================================================================
 
-static void ParseStatement(scontext_t owner)
+// [2026-12-13] Komi - Only a direct break or continue at the end of a block guarantees a jump past the switch table.
+static qboolean ParseStatement(scontext_t owner)
 {
+	qboolean endsWithJump = false;
+
 	if(StatementIndex == MAX_STATEMENT_DEPTH)
 	{
 		MS_ParseError("statement overflow");
 	}
-	ContextHistory[StatementIndex++] = owner;
+	StatementIndex++;
 	CO_ClearReturns();
 
 	if(TK_CHECK(TK_LBRACE))
 	{
-		ContextLevel += EnterContext[owner];
 		// [2026-11-14] Komi - -fte: an empty block "{ }"
 		if(!(hcc_Fte && TK_CHECK(TK_RBRACE)))
 		do
 		{
-			ParseStatement(owner);
+			endsWithJump = ParseStatement(owner);
 		} while(!TK_CHECK(TK_RBRACE));
-		ContextLevel -= EnterContext[owner];
 		StatementIndex--;
-		return;
+		return endsWithJump;
 	}
 
 	if(TK_CHECK(TK_SEMICOLON))
 	{
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("return"))
 	{
 		ParseReturn();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("loop"))
 	{
 		ParseLoop();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("while"))
 	{
 		ParseWhile();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("until"))
 	{
 		ParseUntil();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("do"))
 	{
 		ParseDo();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("switch"))
 	{
 		ParseSwitch();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("case"))
 	{
@@ -232,45 +193,49 @@ static void ParseStatement(scontext_t owner)
 		}
 		ParseCase();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("break"))
 	{
-		if(BreakAncestor() == false)
+		if(ContextLevel == 0)
 		{
 			MS_ParseError("misplaced break");
 		}
 		ParseBreak();
 		StatementIndex--;
-		return;
+		return true;
 	}
 	if(LX_CheckFetch("continue"))
 	{
-		if(ContinueAncestor() == false)
+		if(LoopLevel == 0)
 		{
 			MS_ParseError("misplaced continue");
 		}
 		ParseContinue();
 		StatementIndex--;
-		return;
+		return true;
 	}
 	if(LX_CheckFetch("default"))
 	{
+		if(owner != SCONTEXT_SWITCH)
+		{
+			MS_ParseError("misplaced default");
+		}
 		ParseDefault();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("thinktime"))
 	{
 		ParseThinktime();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("local"))
 	{
 		ParseLocalDefs();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_Check("float") || LX_Check("vector")
 		|| LX_Check("entity") || LX_Check("string")
@@ -279,19 +244,19 @@ static void ParseStatement(scontext_t owner)
 	{
 		ParseLocalDefs();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(LX_CheckFetch("if"))
 	{
 		ParseIf();
 		StatementIndex--;
-		return;
+		return false;
 	}
 	if(hcc_Fte && LX_CheckFetch("for"))
 	{
 		ParseFor();
 		StatementIndex--;
-		return;
+		return false;
 	}
 
 	EX_Expression(TOP_PRIORITY);
@@ -304,6 +269,7 @@ static void ParseStatement(scontext_t owner)
 	LX_Require(";");
 	CO_ClearReturns();
 	StatementIndex--;
+	return false;
 }
 
 //==========================================================================
@@ -343,6 +309,16 @@ static void ParseReturn(void)
 //
 //==========================================================================
 
+// [2026-12-13] Komi - A loop owns even an unbraced body, and a switch inside it cannot take ownership of continue.
+static void ParseLoopBody(void)
+{
+	ContextLevel++;
+	LoopLevel++;
+	ParseStatement(SCONTEXT_LOOP);
+	LoopLevel--;
+	ContextLevel--;
+}
+
 static void ParseLoop(void)
 {
 	dstatement_t *patch1;
@@ -351,7 +327,7 @@ static void ParseLoop(void)
 
 	contStatement = numstatements;
 	patch1 = &statements[numstatements];
-	ParseStatement(SCONTEXT_LOOP);
+	ParseLoopBody();
 	tempDef.ofs = patch1 - &statements[numstatements];
 	CO_GenCode(&pr_opcodes[OP_GOTO], &tempDef, 0);
 	FixContinues(contStatement);
@@ -382,7 +358,7 @@ static void ParseWhile(void)
 	LX_CheckFetch("do");
 	patch1 = &statements[numstatements];
 	CO_GenCode(&pr_opcodes[ifOpcode], e, 0);
-	ParseStatement(SCONTEXT_WHILE);
+	ParseLoopBody();
 	tempDef.ofs = patch2 - &statements[numstatements];
 	CO_GenCode(&pr_opcodes[OP_GOTO], &tempDef, 0);
 	patch1->b = &statements[numstatements] - patch1;
@@ -414,7 +390,7 @@ static void ParseUntil(void)
 	LX_CheckFetch("do");
 	patch1 = &statements[numstatements];
 	CO_GenCode(&pr_opcodes[ifOpcode], e, 0);
-	ParseStatement(SCONTEXT_UNTIL);
+	ParseLoopBody();
 	tempDef.ofs = patch2 - &statements[numstatements];
 	CO_GenCode(&pr_opcodes[OP_GOTO], &tempDef, 0);
 	patch1->b = &statements[numstatements] - patch1;
@@ -437,7 +413,7 @@ static void ParseDo(void)
 	int contStatement;
 
 	patch1 = &statements[numstatements];
-	ParseStatement(SCONTEXT_DO);
+	ParseLoopBody();
 	if(LX_CheckFetch("until"))
 	{
 		ifOpcode = OP_IFNOT;
@@ -587,7 +563,7 @@ static void ParseFor(void)
 	CO_GenCode(&pr_opcodes[OP_GOTO], &tempDef, 0);
 	statements[bodyJump].a = numstatements - bodyJump;
 
-	ParseStatement(SCONTEXT_WHILE);
+	ParseLoopBody();
 	tempDef.ofs = step - numstatements;
 	CO_GenCode(&pr_opcodes[OP_GOTO], &tempDef, 0);
 	if(exitJump >= 0)
@@ -657,7 +633,7 @@ static void ParseSwitch(void)
 	int opcode;
 	def_t tempDef;
 	caseInfo_t *cInfo;
-	dstatement_t *patch;
+	dstatement_t *dispatch, *exitJump = NULL;
 	int defaultStatement;
 	etype_t switchType;
 
@@ -686,22 +662,17 @@ static void ParseSwitch(void)
 		MS_ParseError("bad type for switch");
 		break;
 	}
-	patch = &statements[numstatements];
+	dispatch = &statements[numstatements];
 	CO_GenCode(&pr_opcodes[opcode], e, NULL);
-	ParseStatement(SCONTEXT_SWITCH);
-
-	// Switch opcode fixup
-	patch->b = &statements[numstatements]-patch;
-
-	if(statements[numstatements-1].op != OP_GOTO)
-	{ // Implicit break
-		patch = &statements[numstatements];
+	ContextLevel++;
+	if(!ParseStatement(SCONTEXT_SWITCH))
+	{
+		exitJump = &statements[numstatements];
 		CO_GenCode(&pr_opcodes[OP_GOTO], NULL, NULL);
 	}
-	else
-	{
-		patch = NULL;
-	}
+	ContextLevel--;
+	// [2026-12-13] Komi - Dispatch starts after the exit that keeps the last case from falling into the table.
+	dispatch->b = &statements[numstatements]-dispatch;
 
 	count = GetCaseInfo(&cInfo);
 	if(count == 0)
@@ -713,6 +684,10 @@ static void ParseSwitch(void)
 	{
 		if(cInfo->isDefault == true)
 		{
+			if(defaultStatement != -1)
+			{
+				MS_ParseError("duplicate default");
+			}
 			defaultStatement = cInfo->statement;
 			continue;
 		}
@@ -740,9 +715,9 @@ static void ParseSwitch(void)
 		CO_GenCode(&pr_opcodes[OP_GOTO], &tempDef, 0);
 	}
 
-	if(patch != NULL)
-	{ // Implicit break fixup
-		patch->a = &statements[numstatements]-patch;
+	if(exitJump != NULL)
+	{
+		exitJump->a = &statements[numstatements]-exitJump;
 	}
 
 	FixBreaks();
@@ -754,6 +729,19 @@ static void ParseSwitch(void)
 //
 //==========================================================================
 
+static def_t *ParseCaseValue(void)
+{
+	int start = numstatements;
+	def_t *value = EX_Expression(TOP_PRIORITY);
+
+	// [2026-12-13] Komi - Switch dispatch skips the body where instructions for a calculated label would run.
+	if(numstatements != start || !value)
+	{
+		MS_ParseError("case value must be a literal or name");
+	}
+	return value;
+}
+
 static void ParseCase(void)
 {
 	def_t *e;
@@ -761,10 +749,10 @@ static void ParseCase(void)
 
 	do
 	{
-		e = EX_Expression(TOP_PRIORITY);
+		e = ParseCaseValue();
 		if(TK_CHECK(TK_RANGE))
 		{
-			e2 = EX_Expression(TOP_PRIORITY);
+			e2 = ParseCaseValue();
 			if(e->type->type != ev_float || e2->type->type != ev_float)
 			{
 				MS_ParseError("type mismatch for case range");
@@ -792,10 +780,6 @@ static void AddCase(etype_t type, def_t *value1, def_t *value2,
 	{
 		MS_ParseError("case overflow");
 	}
-	// [2026-11-12] Komi - -ot: the case table reads these at the end
-	// of the switch, so a computed case value keeps its own register.
-	CO_PinTemp(value1);
-	CO_PinTemp(value2);
 	CaseInfo[CaseIndex].level = ContextLevel;
 	CaseInfo[CaseIndex].value1 = value1;
 	CaseInfo[CaseIndex].value2 = value2;
@@ -883,26 +867,6 @@ static void FixBreaks(void)
 
 //==========================================================================
 //
-// BreakAncestor
-//
-//==========================================================================
-
-static qboolean BreakAncestor(void)
-{
-	int i;
-
-	for(i = 0; i < StatementIndex; i++)
-	{
-		if(BreakAllowed[ContextHistory[i]])
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
-//==========================================================================
-//
 // ParseDefault
 //
 //==========================================================================
@@ -937,7 +901,7 @@ static void AddContinue(void)
 	{
 		MS_ParseError("continue overflow");
 	}
-	ContinueInfo[ContinueIndex].level = ContextLevel;
+	ContinueInfo[ContinueIndex].level = LoopLevel;
 	ContinueInfo[ContinueIndex].patch = &statements[numstatements];
 	CO_GenCode(&pr_opcodes[OP_GOTO], NULL, NULL);
 	ContinueIndex++;
@@ -955,7 +919,7 @@ static void FixContinues(int statement)
 	{
 		return;
 	}
-	while(ContinueInfo[ContinueIndex-1].level > ContextLevel)
+	while(ContinueInfo[ContinueIndex-1].level > LoopLevel)
 	{
 		ContinueIndex--;
 		ContinueInfo[ContinueIndex].patch->a =
@@ -965,26 +929,6 @@ static void FixContinues(int statement)
 			return;
 		}
 	}
-}
-
-//==========================================================================
-//
-// ContinueAncestor
-//
-//==========================================================================
-
-static qboolean ContinueAncestor(void)
-{
-	int i;
-
-	for(i = 0; i < StatementIndex; i++)
-	{
-		if(ContinueAllowed[ContextHistory[i]])
-		{
-			return true;
-		}
-	}
-	return false;
 }
 
 //==========================================================================
