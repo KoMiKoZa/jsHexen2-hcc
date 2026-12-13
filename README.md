@@ -202,6 +202,29 @@ An assignment can pass a call's result on to another expression. In `pair(x = on
 the first argument keeps the result of `one()` even after `two()` runs. As with other return
 value fixes, `-noretfix` restores the original behavior.
 
+In `pair(x = g, change())`, the first argument keeps the value assigned to `x`, even if
+`change()` modifies `g`. In `pair(self.health, x = 1)`, the field stays a read and the
+assignment writes to `x`.
+
+### Loops and switches
+
+A loop with a single statement handles `break` and `continue` the same way with or without
+braces. A `continue` inside a `switch` goes to the enclosing loop.
+
+The last case of a switch can end without a `break`. Use literal values or names for case
+labels and range endpoints. HCC rejects calculations that would run inside the switch body,
+where dispatch would skip them. For example, write `case 3` instead of `case 1+2`.
+A switch can have only one `default` label.
+
+### Function declarations and callbacks
+
+Declare functions at global scope, including functions written with C-style syntax.
+An assigned handler must return the expected type and accept matching types for the
+arguments it uses. It may ignore trailing arguments. A zero-argument entity callback
+assigned a handler that expects arguments produces a warning for compatibility with
+Raven's game code. The missing arguments have no defined values. Use a wrapper that
+supplies them if the handler needs them.
+
 ### Intermediate results survive recursion
 
 In `return fib(n - 1) + fib(n - 2);`, the second call can run the same expression again and
@@ -252,7 +275,8 @@ its elements. Older compilers could accept `values[i] = 5;` and silently leave t
 unchanged. With `-fte`, a local array can hide a global of the same name.
 
 For engine authors, `progdefs.h` and its CRC account for system array lengths, the bounds word
-before a global array, and hidden argument slots before later system globals.
+before a global array, and hidden argument slots before later system globals. Put field unions
+after `end_sys_fields` so overlapping fields stay outside the generated engine structure.
 
 ### Locals declared with a value
 
@@ -294,7 +318,7 @@ Raven's HCC accepts, with the few additions under Smaller changes.
 | `i++`, `++i`, `i--`, `--i` | add or subtract 1; the postfix form gives the old value |
 | `local float n = a - b;` | the value is assigned by code on every call |
 | a local or parameter named like a global | a new variable that hides the global |
-| `-x`, `+x`, `a-1`, `float k = -.5;` | unary minus and plus; `a-1` is a subtraction; `-K` uses the value a global `K` was declared with |
+| `-x`, `+x`, `a-1`, `float k = -.5;` | unary minus and plus; `a-1` is a subtraction, and `-K` uses the current value of `K` |
 | `v / f`, `v /= f`, `ent.v *= f` | a vector divided or multiplied by a float |
 | `v = 0` | a float assigned to a vector sets all three components |
 | `[x, y, z]` | a vector made of any three float expressions |
