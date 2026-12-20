@@ -3,7 +3,7 @@
 # jsHexen2 HexenC Compiler
 
 ![License: GPL v2](https://img.shields.io/badge/License-GPL_v2-blue.svg)
-![HCC](https://img.shields.io/badge/hcc-1.0.6-orange.svg)
+![HCC](https://img.shields.io/badge/hcc-1.0.7-orange.svg)
 ![Base](https://img.shields.io/badge/base-Raven_HCC-8B0000.svg)
 
 > [!TIP]
@@ -410,7 +410,7 @@ If your mod compiles with `-fte` but plays differently than with FTEQCC, please
   its own. Read the vector into a local `vector` to use its components.
 - `-quiet` also hides the `temps:` line, which reports how intermediate results share globals.
 - Each progs names the compiler and the options that built it, in one string such as
-  `jsHexen2-hcc 1.0.6 -fte -ot`, which you can find with a text or hex viewer. After the version
+  `jsHexen2-hcc 1.0.7 -fte -ot`, which you can find with a text or hex viewer. After the version
   come `-fte` if it was given, `-ot` (the default) or `-noot`, then any of `-noretfix`,
   `-noifvecfix`, `-oi` and `-on` that were given. Nothing reads it, so every engine loads the file
   as before. It contains no date, so rebuilding the same source with the same options gives an

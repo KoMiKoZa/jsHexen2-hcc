@@ -22,7 +22,7 @@
 // MACROS ------------------------------------------------------------------
 
 // [2026-11-16] Komi - written into every progs with the options that shape it
-#define HCC_VERSION "1.0.6"
+#define HCC_VERSION "1.0.7"
 
 // [2026-11-14] Komi - These are the compiler's own table sizes, not limits
 // of the progs format; Storm Over Thyrion needs about 135,000 statements. A
