@@ -109,6 +109,25 @@ class Flow(unittest.TestCase):
             stmts = code('switch(x){case 1,2 .. k:x=7;break;}', flags)
             self.assertEqual([st[0] for st in stmts[-3:-1]], [CASE, CASERANGE])
 
+    def test_range_listing(self):
+        src = ('float(float x) probe = { switch(x) {'
+               'case 0..1: x=1;break; case 2..3: x=2;break;'
+               'case 4..5: x=3;break; case 6..7: x=4;break;'
+               'default: x=5;break; } return x; };')
+        padding = ''.join(f'float pad{i}[1024];\n' for i in range(32))
+        for prefix in ('', padding):
+            with self.subTest(high_registers=bool(prefix)), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                (root / 'progs.src').write_text('progs.dat\ncase.hc\n')
+                (root / 'case.hc').write_text(prefix + src)
+                result = subprocess.run([HCC, '-asm', 'probe'], cwd=root,
+                                        capture_output=True, text=True, check=True)
+                ranges = [s for s in result.stdout.splitlines() if 'CASERANGE' in s]
+                self.assertEqual(len(ranges), 4)
+                for i, line in enumerate(ranges):
+                    self.assertRegex(line, rf'CASERANGE\s+\d+\(\s*{2*i}\.0\)\s+'
+                                           rf'\d+\(\s*{2*i+1}\.0\)\s+branch {i-10}$')
+
     def test_skipped_calculations(self):
         for flags in MODES:
             for label in ('1+2', '1|2', '1+1 .. 4', '2 .. 2+2', '1, k+1', 'test()'):

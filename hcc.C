@@ -503,7 +503,7 @@ Returns a string with a description and the contents of a global,
 padded to 20 field width
 ============
 */
-char *PR_GlobalStringNoContents (gofs_t ofs)
+char *PR_GlobalStringNoContents (unsigned short ofs)
 {
 	int		i;
 	def_t	*def;
@@ -526,7 +526,7 @@ char *PR_GlobalStringNoContents (gofs_t ofs)
 	return line;
 }
 
-char *PR_GlobalString (gofs_t ofs)
+char *PR_GlobalString (unsigned short ofs)
 {
 	char	*s;
 	int		i;
@@ -561,7 +561,7 @@ PR_PrintOfs
 */
 void PR_PrintOfs (gofs_t ofs)
 {
-	printf ("%s\n",PR_GlobalString(ofs));
+	printf ("%s\n",PR_GlobalString((unsigned short)ofs));
 }
 
 /*
@@ -594,9 +594,14 @@ void PR_PrintStatement (dstatement_t *s)
 	{
 		printf ("%sbranch %i",PR_GlobalString(s->a),s->b);
 	}
+	else if (s->op == OP_CASERANGE)
+	{
+		printf ("%s", PR_GlobalString(s->a));
+		printf ("%sbranch %i", PR_GlobalString(s->b), s->c);
+	}
 	else if (s->op == OP_CASE)
 	{
-		printf ("of %i branch %i",s->a, s->b);
+		printf ("of %i branch %i", (unsigned short)s->a, s->b);
 	}
 	else
 	{
